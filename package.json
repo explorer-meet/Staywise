@@ -1,0 +1,15 @@
+{
+  "name": "pg-management-platform",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Responsive PG business management and growth platform prototype",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "create-admin": "node scripts/create-admin.js"
+  },
+  "dependencies": {
+    "dotenv": "^16.4.7",
+    "mysql2": "^3.14.1"
+  }
+}
