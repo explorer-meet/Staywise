@@ -13,6 +13,8 @@ npm install
 npm start
 ```
 
+The app builds its selected Lucide React icons into a local browser bundle when starting; no icon CDN is required.
+
 Create the `pgverse` database in MySQL if it does not already exist. Set `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER` and `DB_PASSWORD` in `.env`; credentials stay local and `.env` is excluded from version control and static file serving. Open `http://localhost:3000`. Startup applies the numbered SQL migrations in `migrations\`. Business data is stored in MySQL; a new account starts with empty properties, residents, enquiries and financial records.
 
 The database contains normalized tables for organizations, properties, residents and stays, amenities, house rules, pricing options, notices, payment history, staff/property assignments, stay enquiries, leads, service requests and their timeline updates. `GET /api/health` checks the MySQL connection.
@@ -30,24 +32,30 @@ The database contains normalized tables for organizations, properties, residents
 - Organization-scoped rent/deposit payment and expense records, feeding the owner dashboard and analytics from MySQL.
 - Responsive layouts for desktop, tablet and phone, including a mobile bottom navigation.
 
-Online payment processing, real-time messaging, OTP/email delivery, imports, QR/campaign tracking and a production marketplace are not connected. Owners record payments and expenses in the workspace; online collection is not enabled. The account and role workflows are enforced by the API, but the platform still needs production operations such as verified email delivery, TLS deployment and audit monitoring before hosting real tenant data.
+Online payment processing, real-time messaging, automated email delivery, imports, QR/campaign tracking and a production marketplace are not connected. Staff invitations are available in a local email preview for development; they are not sent externally. Owners record payments and expenses in the workspace; online collection is not enabled. The account and role workflows are enforced by the API, but the platform still needs production email delivery, TLS deployment and audit monitoring before hosting real tenant data.
 
 ## Registration and sign-in
 
 - **PG owners** register with an organization name and email/password. A new owner is placed in a manual platform-review queue. They can create and edit private PG drafts, but cannot publish listings or invite staff until an administrator approves them.
 - **Residents** self-register with an email/password, browse published PGs and send an account-linked stay request. A request is not a confirmed booking: the property owner must approve it and assign a room and bed before the resident portal is activated.
-- **Staff** use the staff invitation code created by an approved owner for a specific PG. Codes are one-time and expire after 48 hours.
+- **Staff** are invited by an approved PG owner from Staff management. The invitation is bound to the staff member's email and property, expires after 48 hours, and can be used once to set a password of at least 8 characters. Local development shows a private email preview with the activation link; no email is sent until a delivery provider is configured.
 - **Sign out** revokes the current server-side session. Sessions use an HTTP-only, same-site cookie and authenticated writes require a CSRF token.
 - **Platform administrators** are provisioned by an operator, not through public registration. Use `npm run create-admin` on the server to create an administrator account.
+- **Staff email preview** is available only to the inviting owner while the server process is running. The invitation token is stored as a hash; after a server restart, resend a pending invitation to generate a fresh local preview link.
+- **Password recovery** uses single-use, time-limited reset tokens. In local development, the reset link is shown in a loopback-only preview; no email is sent until an email provider is configured. Password reset is served at `/password-reset`.
+- **Workspace navigation** records the active page in the URL so browser back/forward and page reloads restore the route, subject to the signed-in role's permissions.
+- **End-to-end tests** use a separate local server on port 3101 by default and create/clean up only generated fixture rows in the configured loopback MySQL database. If that port is occupied, set `PLAYWRIGHT_PORT` to a free port before running `npm run test:e2e`; Chromium can be installed with `npx playwright install chromium`.
 - If TLS terminates at a trusted reverse proxy, set `TRUST_PROXY=true` so same-origin checks recognize the forwarded HTTPS scheme. Only enable this when the app is reachable exclusively through that trusted proxy.
 - Email verification and OTP are deferred; account creation currently trusts the email address supplied by the user.
 
 ## API
 
-- `POST /api/auth/register` — create an owner, resident, or invited staff account.
+- `POST /api/auth/register` — create an owner or resident account; staff self-registration is disabled.
 - `POST /api/auth/login` — email/password sign-in.
 - `GET /api/auth/session` — current account and CSRF token, or `user: null`.
 - `POST /api/auth/logout` — revoke the session.
+- `GET /api/staff-invitations/:token` — validate an invitation link and return the invited staff/property details.
+- `POST /api/staff-invitations/:token/activate` — set the invited staff member's password and atomically create the account.
 - `GET /api/health`
 - `GET /api/dashboard` — owner workspace, scoped to the owner's organization.
 - `GET /api/residents` — owner stay roster from active/historical stay records.
@@ -76,7 +84,12 @@ Online payment processing, real-time messaging, OTP/email delivery, imports, QR/
 - `GET /api/occupier/service-requests` — resident request history.
 - `PATCH /api/occupier/service-requests/:id` — reply while staff are waiting, confirm resolution or request further help.
 - `GET /api/staff?propertyId=...` — active staff profiles in the owner's organization, optionally scoped to a property.
-- `POST /api/owner/staff-invitations` — create a one-time staff code for one of the owner's properties.
+- `GET /api/owner/staff-management` — list staff and invitations for the signed-in owner's organization.
+- `POST /api/owner/staff-invitations` — invite a staff member by name, email, optional phone, designation and property.
+- `GET /api/owner/staff-invitations/:id/email-preview` — read the local invitation email preview, including its activation link.
+- `POST /api/owner/staff-invitations/:id/resend` — issue a fresh single-use link and invalidate the previous one.
+- `PATCH /api/owner/staff-invitations/:id/revoke` — revoke a pending invitation.
+- `PATCH /api/owner/staff/:id` — activate or deactivate a staff account; deactivation revokes active sessions.
 - `GET /api/admin/owner-registrations` — platform-admin owner review queue.
 - `PATCH /api/admin/owner-registrations/:userId` — approve or reject an owner registration.
 - `GET /api/owner/service-requests?propertyId=...&status=...` — owner request queue.

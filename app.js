@@ -18,7 +18,7 @@ const state = {
   toastTimer: null
 };
 
-const iconMap = { bed: "▤", wallet: "₹", spark: "✳", door: "⌂" };
+const iconMap = { bed: "bed", wallet: "wallet", spark: "sparkles", door: "door" };
 const pageDescriptions = {
   "Properties": ["Your properties", "Manage PG details, rates, visibility and available capacity."],
   "Residents": ["Residents", "Current and previous resident stays from your property records."],
@@ -58,32 +58,40 @@ async function api(path, options = {}) {
   return result;
 }
 
-function showAuthScreen(mode = "login", role = "resident", message = "") {
+function showAuthScreen(mode = "login", role = "resident", message = "", feedbackType = "error", emailPrefill = "") {
   const authView = document.getElementById("authView");
   document.getElementById("app").classList.add("hidden");
   authView.classList.remove("hidden");
   const roleOptions = [
     ["resident", "Resident"],
-    ["owner", "PG owner"],
-    ["staff", "Staff invite"]
+    ["owner", "PG owner"]
   ];
   authView.innerHTML = `
     <section class="auth-card">
       <a class="brand auth-brand" href="#"><span class="brand-mark"><span></span><span></span><span></span><span></span></span><span class="brand-name">staywise<span class="brand-period">.</span></span></a>
       <p class="eyebrow">${mode === "login" ? "WELCOME BACK" : "GET STARTED"}</p>
       <h1>${mode === "login" ? "Sign in to Staywise" : "Create your account"}</h1>
-      <p class="auth-intro">${mode === "login" ? "Choose your workspace and continue managing a better stay." : "Residents can join in minutes. New PG owners can prepare drafts while their account is reviewed."}</p>
-      ${message ? `<p class="auth-message" role="alert">${escapeHtml(message)}</p>` : ""}
+      <p class="auth-intro">${mode === "login" ? "Sign in with the email address linked to your account." : "Residents can join in minutes. New PG owners can prepare drafts while their account is reviewed."}</p>
+      ${message ? `<p class="auth-message auth-message-${escapeHtml(feedbackType)}" role="alert">${escapeHtml(message)}</p>` : ""}
       ${mode === "register" ? `<div class="auth-role-switch">${roleOptions.map(([value, label]) => `<button type="button" class="${role === value ? "selected" : ""}" data-auth-role="${value}">${label}</button>`).join("")}</div>` : ""}
       <form id="authForm" class="auth-form">
-        ${mode === "register" ? `<label>Full name<input name="fullName" required maxlength="100" autocomplete="name" placeholder="Your name"></label><label>Email address<input name="email" type="email" required maxlength="254" autocomplete="email" placeholder="you@example.com"></label><label>Phone number<input name="phone" type="tel" required maxlength="30" autocomplete="tel" placeholder="+91 phone number"></label>${role === "owner" ? `<label>Business or organization name<input name="organizationName" required maxlength="150" placeholder="e.g. Cedar Living"></label>` : ""}${role === "staff" ? `<label>Owner invitation code<input name="invitationCode" required maxlength="100" autocomplete="one-time-code" placeholder="Paste the code from your PG owner"></label>` : ""}<label>Password<input name="password" type="password" required minlength="12" maxlength="128" autocomplete="new-password" placeholder="At least 12 characters"></label>` : `<label>Email address<input name="email" type="email" required maxlength="254" autocomplete="email" placeholder="you@example.com"></label><label>Password<input name="password" type="password" required maxlength="128" autocomplete="current-password" placeholder="Your password"></label>`}
-        <button class="button button-primary auth-submit" type="submit">${mode === "login" ? "Sign in" : "Create account"} <span>→</span></button>
+        ${mode === "register" ? `<label>Full name<input name="fullName" required maxlength="100" autocomplete="name" placeholder="Your name"></label><label>Email address<input name="email" type="email" required maxlength="254" autocomplete="email" placeholder="you@example.com"></label><label>Phone number<input name="phone" type="tel" required maxlength="30" autocomplete="tel" placeholder="+91 phone number"></label>${role === "owner" ? `<label>Business or organization name<input name="organizationName" required maxlength="150" placeholder="e.g. Cedar Living"></label>` : ""}<label>Password<input name="password" type="password" required minlength="12" maxlength="128" autocomplete="new-password" placeholder="At least 12 characters"></label>` : `<label>Email address<input name="email" type="email" required maxlength="254" autocomplete="email" placeholder="you@example.com" value="${escapeHtml(emailPrefill)}"></label><label>Password<input name="password" type="password" required maxlength="128" autocomplete="current-password" placeholder="Your password"></label><div class="auth-login-links"><button type="button" data-auth-mode="forgot-password">Forgot password?</button></div>`}
+        <button class="button button-primary auth-submit" type="submit">${mode === "login" ? "Sign in" : "Create account"} ${iconMarkup("arrow-right", 15)}</button>
       </form>
       <p class="auth-switch">${mode === "login" ? `New here? <button type="button" data-auth-mode="register">Create an account</button>` : `Already registered? <button type="button" data-auth-mode="login">Sign in</button>`}</p>
     </section>
     <p class="auth-footnote">Staywise · A better way to manage shared living</p>`;
 
-  authView.querySelectorAll("[data-auth-mode]").forEach(button => button.addEventListener("click", () => showAuthScreen(button.dataset.authMode, "resident")));
+  authView.querySelectorAll("[data-auth-mode]").forEach(button => button.addEventListener("click", () => {
+    if (button.dataset.authMode === "forgot-password") {
+      const url = new URL(window.location.href);
+      url.searchParams.set("auth", "forgot");
+      history.pushState({ auth: "forgot" }, "", url);
+      showForgotPasswordScreen();
+    } else {
+      showAuthScreen(button.dataset.authMode, "resident");
+    }
+  }));
   authView.querySelectorAll("[data-auth-role]").forEach(button => button.addEventListener("click", () => showAuthScreen("register", button.dataset.authRole)));
   authView.querySelector("#authForm").addEventListener("submit", async event => {
     event.preventDefault();
@@ -102,12 +110,260 @@ function showAuthScreen(mode = "login", role = "resident", message = "") {
   });
 }
 
-function showToast(message) {
+function showForgotPasswordScreen(emailPrefill = "") {
+  const authView = document.getElementById("authView");
+  document.getElementById("app").classList.add("hidden");
+  authView.classList.remove("hidden");
+  authView.innerHTML = `
+    <section class="auth-card">
+      <a class="brand auth-brand" href="/"><span class="brand-mark"><span></span><span></span><span></span><span></span></span><span class="brand-name">staywise<span class="brand-period">.</span></span></a>
+      <p class="eyebrow">ACCOUNT RECOVERY</p>
+      <h1>Reset your password</h1>
+      <p class="auth-intro">Enter the email address used for your account. We’ll show the same confirmation either way.</p>
+      <form id="passwordResetRequestForm" class="auth-form">
+        <label>Email address<input name="email" type="email" required maxlength="254" autocomplete="email" placeholder="you@example.com" value="${escapeHtml(emailPrefill)}"></label>
+        <p id="passwordResetRequestFeedback" class="auth-message hidden" role="status" aria-live="polite"></p>
+        <button class="button button-primary auth-submit" type="submit">Continue ${iconMarkup("arrow-right", 15)}</button>
+      </form>
+      <p class="auth-switch"><button type="button" id="returnToSignIn">Back to sign in</button></p>
+    </section>
+    <p class="auth-footnote">Staywise · A better way to manage shared living</p>`;
+  authView.querySelector("#returnToSignIn").addEventListener("click", () => {
+    const url = new URL(window.location.href);
+    url.searchParams.delete("auth");
+    history.replaceState(null, "", url);
+    showAuthScreen("login", "resident", "", "error", emailPrefill);
+  });
+  authView.querySelector("#passwordResetRequestForm").addEventListener("submit", async event => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const submit = form.querySelector('[type="submit"]');
+    const feedback = form.querySelector("#passwordResetRequestFeedback");
+    submit.disabled = true;
+    try {
+      const result = await api("/api/auth/password-reset-requests", {
+        method: "POST",
+        body: JSON.stringify({ email: form.elements.email.value })
+      });
+      feedback.textContent = result.message;
+      feedback.className = "auth-message auth-message-success";
+      if (result.localPreviewId) {
+        const preview = await api(`/api/auth/password-reset-preview/${encodeURIComponent(result.localPreviewId)}`);
+        if (preview.available) {
+          feedback.insertAdjacentHTML("beforeend", `<span class="reset-preview-note"> Local preview only — no email was sent.</span><a class="button button-secondary reset-preview-link" href="${escapeHtml(preview.resetUrl)}">Open password reset link ${iconMarkup("external", 15)}</a>`);
+        } else {
+          feedback.insertAdjacentHTML("beforeend", `<span class="reset-preview-note"> No local email preview is available. If this account exists, the request was accepted without revealing account details.</span>`);
+        }
+      } else {
+        feedback.insertAdjacentHTML("beforeend", `<span class="reset-preview-note"> Email delivery is not configured in this environment. Contact your platform administrator for help.</span>`);
+      }
+    } catch (error) {
+      feedback.textContent = error.message;
+      feedback.className = "auth-message auth-message-error";
+    } finally {
+      submit.disabled = false;
+    }
+  });
+}
+
+async function showPasswordResetScreen(token) {
+  const authView = document.getElementById("authView");
+  document.getElementById("app").classList.add("hidden");
+  authView.classList.remove("hidden");
+  const showUnavailable = message => {
+    authView.innerHTML = `
+      <section class="auth-card">
+        <a class="brand auth-brand" href="/"><span class="brand-mark"><span></span><span></span><span></span><span></span></span><span class="brand-name">staywise<span class="brand-period">.</span></span></a>
+        <p class="eyebrow">ACCOUNT RECOVERY</p><h1>Reset link unavailable</h1>
+        <p class="auth-message auth-message-error" role="alert">${escapeHtml(message)}</p>
+        <button class="button button-primary auth-submit" id="requestAnotherReset" type="button">Request another link</button>
+      </section>
+      <p class="auth-footnote">Staywise · A better way to manage shared living</p>`;
+    authView.querySelector("#requestAnotherReset").addEventListener("click", () => {
+      history.replaceState(null, "", "/");
+      showForgotPasswordScreen();
+    });
+  };
+  if (!token) {
+    showUnavailable("This reset link is invalid or missing its token.");
+    return;
+  }
+  try {
+    await api(`/api/auth/password-reset/${encodeURIComponent(token)}`);
+  } catch (error) {
+    showUnavailable(error.message);
+    return;
+  }
+  authView.innerHTML = `
+    <section class="auth-card">
+      <a class="brand auth-brand" href="/"><span class="brand-mark"><span></span><span></span><span></span><span></span></span><span class="brand-name">staywise<span class="brand-period">.</span></span></a>
+      <p class="eyebrow">ACCOUNT RECOVERY</p><h1>Choose a new password</h1>
+      <p class="auth-intro">Use 12–128 characters. Changing your password will sign out other active sessions.</p>
+      <form id="passwordResetForm" class="auth-form" novalidate>
+        <label>New password<input name="password" type="password" required minlength="12" maxlength="128" autocomplete="new-password" aria-describedby="resetPasswordError"><small id="resetPasswordError" class="field-error" aria-live="polite"></small></label>
+        <label>Confirm new password<input name="confirmPassword" type="password" required minlength="12" maxlength="128" autocomplete="new-password" aria-describedby="resetConfirmError"><small id="resetConfirmError" class="field-error" aria-live="polite"></small></label>
+        <p id="passwordResetFeedback" class="auth-message hidden" role="alert"></p>
+        <button class="button button-primary auth-submit" type="submit">Save new password ${iconMarkup("arrow-right", 15)}</button>
+      </form>
+    </section>
+    <p class="auth-footnote">Staywise · A better way to manage shared living</p>`;
+  const form = authView.querySelector("#passwordResetForm");
+  const password = form.elements.password;
+  const confirmation = form.elements.confirmPassword;
+  const validate = () => {
+    const passwordMessage = password.value.length < 12 ? "Password must contain at least 12 characters." : "";
+    const confirmationMessage = !confirmation.value ? "Please confirm your password." : password.value !== confirmation.value ? "Passwords do not match." : "";
+    password.setAttribute("aria-invalid", passwordMessage ? "true" : "false");
+    confirmation.setAttribute("aria-invalid", confirmationMessage ? "true" : "false");
+    form.querySelector("#resetPasswordError").textContent = passwordMessage;
+    form.querySelector("#resetConfirmError").textContent = confirmationMessage;
+    return !passwordMessage && !confirmationMessage;
+  };
+  password.addEventListener("input", () => { if (password.getAttribute("aria-invalid") === "true") validate(); });
+  confirmation.addEventListener("input", () => { if (confirmation.value || confirmation.getAttribute("aria-invalid") === "true") validate(); });
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (!validate()) return;
+    const submit = form.querySelector('[type="submit"]');
+    submit.disabled = true;
+    try {
+      await api(`/api/auth/password-reset/${encodeURIComponent(token)}`, {
+        method: "POST",
+        body: JSON.stringify({ password: password.value, confirmPassword: confirmation.value })
+      });
+      history.replaceState(null, "", "/");
+      showAuthScreen("login", "resident", "Your password was reset. Sign in with your new password.", "success");
+    } catch (error) {
+      const feedback = form.querySelector("#passwordResetFeedback");
+      feedback.textContent = error.message;
+      feedback.className = "auth-message auth-message-error";
+      submit.disabled = false;
+    }
+  });
+}
+
+function showToast(message, type = "info") {
   const toast = document.getElementById("toast");
   toast.textContent = message;
+  toast.dataset.state = type;
   toast.classList.add("show");
   clearTimeout(state.toastTimer);
   state.toastTimer = setTimeout(() => toast.classList.remove("show"), 2800);
+}
+
+async function showStaffActivationPage(invitationToken) {
+  const authView = document.getElementById("authView");
+  document.getElementById("app").classList.add("hidden");
+  authView.classList.remove("hidden");
+  const renderProblem = (message, type = "warning") => {
+    authView.innerHTML = `
+      <section class="auth-card">
+        <a class="brand auth-brand" href="/"><span class="brand-mark"><span></span><span></span><span></span><span></span></span><span class="brand-name">staywise<span class="brand-period">.</span></span></a>
+        <p class="eyebrow">STAFF INVITATION</p>
+        <h1>Invitation unavailable</h1>
+        <p class="auth-message auth-message-${type}" role="alert">${escapeHtml(message)}</p>
+        <button class="button button-primary auth-submit" id="returnToLogin" type="button">Return to sign in ${iconMarkup("arrow-right", 15)}</button>
+      </section>
+      <p class="auth-footnote">Staywise · A better way to manage shared living</p>`;
+    authView.querySelector("#returnToLogin").addEventListener("click", () => {
+      history.replaceState(null, "", "/");
+      showAuthScreen("login", "resident");
+    });
+  };
+  if (!invitationToken) {
+    renderProblem("This invitation link is invalid or missing its token.");
+    return;
+  }
+
+  try {
+    const invitation = await api(`/api/staff-invitations/${encodeURIComponent(invitationToken)}`);
+    authView.innerHTML = `
+      <section class="auth-card">
+        <a class="brand auth-brand" href="/"><span class="brand-mark"><span></span><span></span><span></span><span></span></span><span class="brand-name">staywise<span class="brand-period">.</span></span></a>
+        <p class="eyebrow">STAFF INVITATION</p>
+        <h1>Activate your account</h1>
+        <p class="auth-intro">${escapeHtml(invitation.organizationName)} invited you to join ${escapeHtml(invitation.propertyName)} as ${escapeHtml(invitation.designation)}. Create a password to finish setup.</p>
+        <div class="activation-account"><strong>${escapeHtml(invitation.name)}</strong><small>${escapeHtml(invitation.email)}</small></div>
+        <form id="staffActivationForm" class="auth-form" novalidate>
+          <label>New password
+            <span class="password-control"><input name="password" type="password" required minlength="8" maxlength="128" autocomplete="new-password" aria-describedby="staffPasswordHelp staffPasswordError"><button type="button" data-toggle-password="password" aria-label="Show password">Show</button></span>
+            <small id="staffPasswordHelp" class="field-help">Use at least 8 characters.</small><small id="staffPasswordError" class="field-error" aria-live="polite"></small>
+          </label>
+          <label>Confirm password
+            <span class="password-control"><input name="confirmPassword" type="password" required minlength="8" maxlength="128" autocomplete="new-password" aria-describedby="staffConfirmError"><button type="button" data-toggle-password="confirmPassword" aria-label="Show confirmation password">Show</button></span>
+            <small id="staffConfirmError" class="field-error" aria-live="polite"></small>
+          </label>
+          <p id="staffActivationFeedback" class="auth-message hidden" role="alert"></p>
+          <button class="button button-primary auth-submit" type="submit">Activate account ${iconMarkup("arrow-right", 15)}</button>
+        </form>
+      </section>
+      <p class="auth-footnote">Staywise · A better way to manage shared living</p>`;
+
+    const form = authView.querySelector("#staffActivationForm");
+    const passwordInput = form.elements.password;
+    const confirmInput = form.elements.confirmPassword;
+    const submitButton = form.querySelector('[type="submit"]');
+    const setFieldError = (input, message, targetId) => {
+      input.setAttribute("aria-invalid", message ? "true" : "false");
+      authView.querySelector(`#${targetId}`).textContent = message;
+    };
+    const validatePassword = () => {
+      const message = !passwordInput.value
+        ? "Password is required."
+        : passwordInput.value.length < 8
+          ? "Password must contain at least 8 characters."
+          : "";
+      setFieldError(passwordInput, message, "staffPasswordError");
+      return !message;
+    };
+    const validateConfirmation = () => {
+      const message = !confirmInput.value
+        ? "Please confirm your password."
+        : passwordInput.value !== confirmInput.value
+          ? "Passwords do not match."
+          : "";
+      setFieldError(confirmInput, message, "staffConfirmError");
+      return !message;
+    };
+    form.querySelectorAll("[data-toggle-password]").forEach(toggle => toggle.addEventListener("click", () => {
+      const input = form.elements[toggle.dataset.togglePassword];
+      input.type = input.type === "password" ? "text" : "password";
+      toggle.textContent = input.type === "password" ? "Show" : "Hide";
+      toggle.setAttribute("aria-label", input.type === "password" ? "Show password" : "Hide password");
+    }));
+    passwordInput.addEventListener("input", () => {
+      validatePassword();
+      if (confirmInput.value) validateConfirmation();
+    });
+    confirmInput.addEventListener("input", validateConfirmation);
+    form.addEventListener("submit", async event => {
+      event.preventDefault();
+      const passwordValid = validatePassword();
+      const confirmationValid = validateConfirmation();
+      if (!passwordValid || !confirmationValid) return;
+      const feedback = authView.querySelector("#staffActivationFeedback");
+      feedback.className = "auth-message hidden";
+      submitButton.disabled = true;
+      submitButton.textContent = "Activating account…";
+      try {
+        await api(`/api/staff-invitations/${encodeURIComponent(invitationToken)}/activate`, {
+          method: "POST",
+          body: JSON.stringify({ password: passwordInput.value, confirmPassword: confirmInput.value })
+        });
+        history.replaceState(null, "", "/");
+        showAuthScreen("login", "resident", "Your staff account is active. Sign in with your invited email.", "success", invitation.email);
+        showToast("Staff account activated.", "success");
+      } catch (error) {
+        feedback.textContent = error.message;
+        feedback.className = "auth-message auth-message-error";
+      } finally {
+        submitButton.disabled = false;
+        submitButton.innerHTML = `Activate account ${iconMarkup("arrow-right", 15)}`;
+      }
+    });
+  } catch (error) {
+    renderProblem(error.message, "error");
+  }
 }
 
 function escapeHtml(value) {
@@ -120,10 +376,26 @@ function escapeHtml(value) {
   })[character]);
 }
 
+function iconMarkup(name, size = 17) {
+  if (typeof window.lucideIconMarkup !== "function") throw new Error("Lucide React icons failed to load.");
+  return window.lucideIconMarkup(name, size);
+}
+
+function hydrateLucideIcons(root = document) {
+  const placeholders = [];
+  if (root.matches?.("[data-lucide]")) placeholders.push(root);
+  placeholders.push(...root.querySelectorAll("[data-lucide]"));
+  placeholders.forEach(element => {
+    if (element.dataset.lucideRendered) return;
+    element.innerHTML = iconMarkup(element.dataset.lucide, Number(element.dataset.iconSize) || 17);
+    element.dataset.lucideRendered = "true";
+  });
+}
+
 function renderStats(stats) {
   document.getElementById("statsGrid").innerHTML = stats.map(stat => `
     <article class="stat-card">
-      <div class="stat-top"><span>${escapeHtml(stat.label)}</span><span class="stat-icon tone-${escapeHtml(stat.tone)}">${iconMap[stat.icon] || "✳"}</span></div>
+      <div class="stat-top"><span>${escapeHtml(stat.label)}</span><span class="stat-icon tone-${escapeHtml(stat.tone)}">${iconMarkup(iconMap[stat.icon] || "sparkles", 16)}</span></div>
       <div class="stat-value-line"><strong class="stat-value">${escapeHtml(stat.value)}</strong><span class="stat-note">${escapeHtml(stat.change)}</span></div>
     </article>
   `).join("");
@@ -210,7 +482,7 @@ function renderLeads(leads) {
       <td><span class="lead-person"><span class="lead-initials">${escapeHtml(initials)}</span><span><strong>${escapeHtml(lead.name)}</strong><small>${escapeHtml(lead.phone)}</small></span></span></td>
       <td>${escapeHtml(lead.property)}</td><td><span class="source-pill">${escapeHtml(lead.source)}</span></td><td>${escapeHtml(lead.rateId ? rateLabel({ period: lead.rateId.startsWith("day-") ? "day" : "month", foodIncluded: lead.rateId.includes("with-food") }) : "—")}</td><td>${escapeHtml(validDateForDisplay(lead.moveIn))}</td>
       <td><span class="status-pill ${escapeHtml(statusClass(lead.status))}">${escapeHtml(lead.status)}</span></td>
-      <td><button class="lead-action" data-lead-id="${escapeHtml(lead.id)}" data-next-status="${escapeHtml(nextStatus)}">${lead.status === "Booking" ? "View" : "Next step →"}</button></td>
+      <td><button class="lead-action" data-lead-id="${escapeHtml(lead.id)}" data-next-status="${escapeHtml(nextStatus)}">${lead.status === "Booking" ? "View" : `Next step ${iconMarkup("arrow-right", 13)}`}</button></td>
     </tr>`;
   }).join("") : `<tr><td colspan="7" class="empty-inline">No enquiries recorded yet.</td></tr>`;
 }
@@ -221,7 +493,7 @@ async function renderLeadsInbox(moduleContent) {
   const stayRequestIds = new Set(stayRequests.map(item => item.id));
   moduleContent.innerHTML = `
     <section class="setup-panel inbox-panel">
-      <div class="setup-panel-heading"><div><h2>Enquiries &amp; stay requests</h2><p>Review move-in requests, selected rates and food preferences, then update the follow-up stage.</p></div><span class="setup-icon">↗</span></div>
+      <div class="setup-panel-heading"><div><h2>Enquiries &amp; stay requests</h2><p>Review move-in requests, selected rates and food preferences, then update the follow-up stage.</p></div><span class="setup-icon">${iconMarkup("arrow-up-right", 16)}</span></div>
       ${leads.length ? `<div class="lead-table-wrap"><table class="lead-table inbox-table"><thead><tr><th>PROSPECT</th><th>PROPERTY</th><th>REQUESTED OPTION</th><th>MOVE-IN</th><th>STAY REQUEST</th><th>OWNER REVIEW</th><th>PIPELINE</th></tr></thead><tbody>${leads.map(lead => {
         const stay = stayRequests.find(item => item.id === lead.id);
         const option = stay ? `${stay.rateLabel} · ${stay.foodIncluded ? "With food" : "Without food"} · ${stay.stayLength} ${stay.billingPeriod === "day" ? "day(s)" : "month(s)"} · ${money(stay.pricePerPeriod)} / ${stay.billingPeriod} · est. ${money(stay.estimatedTotal)}` : lead.rateId ? rateLabel({ period: lead.rateId.startsWith("day-") ? "day" : "month", foodIncluded: lead.rateId.includes("with-food") }) : "Not specified";
@@ -310,7 +582,7 @@ async function renderRatesAndNotices(moduleContent) {
     </section>
     <div class="setup-columns">
       <section class="setup-panel">
-        <div class="setup-panel-heading"><div><h2>Property profile</h2><p>Control what future residents see on your PG page.</p></div><span class="setup-icon">⌂</span></div>
+        <div class="setup-panel-heading"><div><h2>Property profile</h2><p>Control what future residents see on your PG page.</p></div><span class="setup-icon">${iconMarkup("building", 16)}</span></div>
         <form id="propertySettingsForm" class="settings-form">
           <label>PG name<input name="name" required maxlength="100"></label>
           <label>Area or address<input name="location" required maxlength="160"></label>
@@ -324,19 +596,19 @@ async function renderRatesAndNotices(moduleContent) {
         </form>
       </section>
       <section class="setup-panel rates-panel">
-        <div class="setup-panel-heading"><div><h2>Stay options &amp; pricing</h2><p>Set per-person pricing for daily and monthly stays.</p></div><span class="setup-icon">₹</span></div>
+        <div class="setup-panel-heading"><div><h2>Stay options &amp; pricing</h2><p>Set per-person pricing for daily and monthly stays.</p></div><span class="setup-icon">${iconMarkup("wallet", 16)}</span></div>
         <form id="ratesForm" class="rates-form"></form>
       </section>
     </div>
     <section class="setup-panel notices-panel">
-      <div class="setup-panel-heading"><div><h2>Notices for this PG</h2><p>Publish updates for residents or people considering a stay.</p></div><span class="setup-icon">▤</span></div>
+      <div class="setup-panel-heading"><div><h2>Notices for this PG</h2><p>Publish updates for residents or people considering a stay.</p></div><span class="setup-icon">${iconMarkup("clipboard", 16)}</span></div>
       <form id="noticeForm" class="notice-form">
         <label>Notice title<input name="title" required maxlength="120" placeholder="e.g. Meal plan update"></label>
         <label>Message<textarea name="body" required maxlength="2000" rows="3" placeholder="Share the details clearly with your residents"></textarea></label>
         <div class="notice-controls">
           <label>Who should see this?<select name="audience"><option value="all-residents">All residents</option><option value="current-residents">Current residents only</option><option value="prospective-residents">Prospective residents too</option></select></label>
           <label>Publish status<select name="status"><option value="published">Publish now</option><option value="draft">Save as draft</option></select></label>
-          <button class="button button-primary" type="submit" id="noticeSubmit">Publish notice <span>→</span></button>
+          <button class="button button-primary" type="submit" id="noticeSubmit">Publish notice ${iconMarkup("arrow-right", 14)}</button>
           <button class="button button-secondary hidden" type="button" id="cancelNoticeEdit">Cancel edit</button>
         </div>
       </form>
@@ -445,7 +717,7 @@ async function renderRatesAndNotices(moduleContent) {
       form.elements.body.value = notice.body;
       form.elements.audience.value = notice.audience;
       form.elements.status.value = notice.status;
-      moduleContent.querySelector("#noticeSubmit").innerHTML = "Save notice <span>→</span>";
+      moduleContent.querySelector("#noticeSubmit").innerHTML = `Save notice ${iconMarkup("arrow-right", 14)}`;
       moduleContent.querySelector("#cancelNoticeEdit").classList.remove("hidden");
       form.scrollIntoView({ behavior: "smooth", block: "center" });
     }));
@@ -474,7 +746,7 @@ async function renderRatesAndNotices(moduleContent) {
         });
         state.noticeBeingEdited = null;
         form.reset();
-        moduleContent.querySelector("#noticeSubmit").innerHTML = "Publish notice <span>→</span>";
+        moduleContent.querySelector("#noticeSubmit").innerHTML = `Publish notice ${iconMarkup("arrow-right", 14)}`;
         moduleContent.querySelector("#cancelNoticeEdit").classList.add("hidden");
         showToast(editingId ? "Notice updated." : body.status === "draft" ? "Notice saved as a draft." : "Notice published for this PG.");
         await renderRatesAndNotices(moduleContent);
@@ -485,7 +757,7 @@ async function renderRatesAndNotices(moduleContent) {
     moduleContent.querySelector("#cancelNoticeEdit").addEventListener("click", () => {
       state.noticeBeingEdited = null;
       form.reset();
-      moduleContent.querySelector("#noticeSubmit").innerHTML = "Publish notice <span>→</span>";
+      moduleContent.querySelector("#noticeSubmit").innerHTML = `Publish notice ${iconMarkup("arrow-right", 14)}`;
       moduleContent.querySelector("#cancelNoticeEdit").classList.add("hidden");
     });
   }
@@ -495,7 +767,7 @@ async function renderRatesAndNotices(moduleContent) {
 
 function renderOccupierNotices(notices) {
   if (!notices.length) return `<div class="empty-state">No new notices from your property team.</div>`;
-  return notices.map(notice => `<article class="notice-row occupier-notice"><span class="resident-icon tone-lavender">▤</span><div><strong>${escapeHtml(notice.title)}</strong><small>${escapeHtml(notice.body)}</small><small class="notice-date">${new Date(notice.updatedAt).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}</small></div></article>`).join("");
+  return notices.map(notice => `<article class="notice-row occupier-notice"><span class="resident-icon tone-lavender">${iconMarkup("clipboard", 16)}</span><div><strong>${escapeHtml(notice.title)}</strong><small>${escapeHtml(notice.body)}</small><small class="notice-date">${new Date(notice.updatedAt).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}</small></div></article>`).join("");
 }
 
 const ticketStatusLabels = {
@@ -572,7 +844,7 @@ async function renderResidentPortal(moduleContent) {
     moduleContent.innerHTML = `
       <section class="resident-portal resident-onboarding">
         <div class="resident-welcome"><div><p class="eyebrow">YOUR RESIDENT ACCOUNT</p><h2>Welcome, ${escapeHtml(state.user.fullName.split(" ")[0])}.</h2><p>Your stay details will appear here after a PG owner approves your request.</p></div><span class="resident-avatar">${escapeHtml(state.user.fullName.split(" ").map(part => part[0]).join("").slice(0, 2))}</span></div>
-        <button class="button button-primary" type="button" id="findAStay">Find a PG <span>→</span></button>
+        <button class="button button-primary" type="button" id="findAStay">Find a PG ${iconMarkup("arrow-right", 15)}</button>
         <section class="resident-applications"><h3>Your stay requests</h3><p>We’ll update this list when a PG owner reviews your request.</p>
           ${applications.length ? applications.map(application => `<article class="resident-application"><div><strong>${escapeHtml(application.property)}</strong><small>${escapeHtml(application.rateLabel)} · ${application.foodIncluded ? "With food" : "Without food"} · ${validDateForDisplay(application.moveIn)}</small></div><span class="status-pill ${escapeHtml(application.approvalStatus)}">${escapeHtml(application.approvalStatus)}</span>${application.assignedRoom ? `<small>Room ${escapeHtml(application.assignedRoom)} · ${escapeHtml(application.assignedBed || "")}</small>` : ""}${application.ownerNote ? `<p>${escapeHtml(application.ownerNote)}</p>` : ""}</article>`).join("") : `<div class="empty-state">You haven’t requested a stay yet. Browse PGs to get started.</div>`}
         </section>
@@ -584,13 +856,13 @@ async function renderResidentPortal(moduleContent) {
   const rentStatus = dueDate < new Date(new Date().toISOString().slice(0, 10)) ? "OVERDUE" : "UPCOMING";
   moduleContent.innerHTML = `
     <section class="resident-portal">
-      <div class="resident-welcome"><div><p class="eyebrow">YOUR STAY, MADE SIMPLE</p><h2>Hey, ${escapeHtml(stay.resident.name.split(" ")[0])} <span>✳</span></h2><p>Room ${escapeHtml(stay.room)} · ${escapeHtml(stay.property.name)}, ${escapeHtml(stay.property.location)}</p></div><span class="resident-avatar">${escapeHtml(stay.resident.name.split(" ").map(part => part[0]).join("").slice(0, 2))}</span></div>
+      <div class="resident-welcome"><div><p class="eyebrow">YOUR STAY, MADE SIMPLE</p><h2>Hey, ${escapeHtml(stay.resident.name.split(" ")[0])} <span class="welcome-spark">${iconMarkup("sparkles", 16)}</span></h2><p>Room ${escapeHtml(stay.room)} · ${escapeHtml(stay.property.name)}, ${escapeHtml(stay.property.location)}</p></div><span class="resident-avatar">${escapeHtml(stay.resident.name.split(" ").map(part => part[0]).join("").slice(0, 2))}</span></div>
       <div class="resident-grid">
         <article class="resident-card rent-card"><div class="resident-card-top"><span>Next rent payment</span><span class="resident-status ${rentStatus.toLowerCase()}">${rentStatus}</span></div><strong>${money(stay.nextDueAmount)}</strong><p>Due ${new Date(`${stay.nextDueDate}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" })} · Room ${escapeHtml(stay.room)}</p><small>${escapeHtml(stay.plan.label)} · ${stay.plan.foodIncluded ? "Meals included" : "Meals not included"} · ${money(stay.plan.price)} / ${escapeHtml(stay.plan.period)}</small></article>
-        <article class="resident-card resident-requests-card"><div class="resident-card-title"><span class="resident-icon tone-peach">⌁</span><div><strong>Your service requests</strong><small>Raise an issue and follow every update from your property team.</small></div></div><button class="resident-outline" id="newServiceRequest">＋ Raise a service request</button><div class="service-request-list">${stay.serviceRequests.length ? stay.serviceRequests.map(renderResidentTicket).join("") : `<p class="empty-inline">No requests yet. If something needs attention, your property team is here to help.</p>`}</div></article>
-        <article class="resident-card"><div class="resident-card-title"><span class="resident-icon tone-lavender">▤</span><div><strong>Property notices</strong><small>Updates from ${escapeHtml(stay.property.name)}</small></div></div><div class="occupier-notices">${renderOccupierNotices(stay.notices)}</div></article>
-        <article class="resident-card"><div class="resident-card-title"><span class="resident-icon tone-mint">⌂</span><div><strong>Your room &amp; stay</strong><small>Everything about your current stay</small></div></div><div class="resident-room"><span class="room-number">${escapeHtml(stay.room)}</span><span><strong>${escapeHtml(stay.bed)} · ${escapeHtml(stay.plan.label)}</strong><small>${escapeHtml(stay.property.amenities.join(" · "))}</small></span></div><div class="rule-list">${stay.property.houseRules.map(rule => `<p>• ${escapeHtml(rule)}</p>`).join("")}</div></article>
-        <article class="resident-card payment-history"><div class="resident-card-title"><span class="resident-icon tone-blue">₹</span><div><strong>Payment history</strong><small>Your recorded transactions</small></div></div>${stay.paymentHistory.length ? stay.paymentHistory.map(payment => `<div class="payment-history-row"><span><strong>${escapeHtml(payment.label)}</strong><small>${new Date(`${payment.date}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}</small></span><span><strong>${money(payment.amount)}</strong><small class="paid-label">${escapeHtml(payment.status)}</small></span></div>`).join("") : `<p class="empty-inline">No payments have been recorded yet.</p>`}</article>
+        <article class="resident-card resident-requests-card"><div class="resident-card-title"><span class="resident-icon tone-peach">${iconMarkup("wrench", 16)}</span><div><strong>Your service requests</strong><small>Raise an issue and follow every update from your property team.</small></div></div><button class="resident-outline" id="newServiceRequest">${iconMarkup("plus", 14)} Raise a service request</button><div class="service-request-list">${stay.serviceRequests.length ? stay.serviceRequests.map(renderResidentTicket).join("") : `<p class="empty-inline">No requests yet. If something needs attention, your property team is here to help.</p>`}</div></article>
+        <article class="resident-card"><div class="resident-card-title"><span class="resident-icon tone-lavender">${iconMarkup("clipboard", 16)}</span><div><strong>Property notices</strong><small>Updates from ${escapeHtml(stay.property.name)}</small></div></div><div class="occupier-notices">${renderOccupierNotices(stay.notices)}</div></article>
+        <article class="resident-card"><div class="resident-card-title"><span class="resident-icon tone-mint">${iconMarkup("building", 16)}</span><div><strong>Your room &amp; stay</strong><small>Everything about your current stay</small></div></div><div class="resident-room"><span class="room-number">${escapeHtml(stay.room)}</span><span><strong>${escapeHtml(stay.bed)} · ${escapeHtml(stay.plan.label)}</strong><small>${escapeHtml(stay.property.amenities.join(" · "))}</small></span></div><div class="rule-list">${stay.property.houseRules.map(rule => `<p>• ${escapeHtml(rule)}</p>`).join("")}</div></article>
+        <article class="resident-card payment-history"><div class="resident-card-title"><span class="resident-icon tone-blue">${iconMarkup("wallet", 16)}</span><div><strong>Payment history</strong><small>Your recorded transactions</small></div></div>${stay.paymentHistory.length ? stay.paymentHistory.map(payment => `<div class="payment-history-row"><span><strong>${escapeHtml(payment.label)}</strong><small>${new Date(`${payment.date}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}</small></span><span><strong>${money(payment.amount)}</strong><small class="paid-label">${escapeHtml(payment.status)}</small></span></div>`).join("") : `<p class="empty-inline">No payments have been recorded yet.</p>`}</article>
       </div>
       <p class="resident-footnote">A good place to call home. Need anything? Let your property team know.</p>
     </section>`;
@@ -603,7 +875,7 @@ async function renderFindPG(moduleContent) {
   const properties = await api("/api/public/properties");
   moduleContent.innerHTML = `
     <section class="public-search">
-      <div class="public-search-hero"><div><p class="eyebrow">YOUR NEXT CHAPTER STARTS HERE</p><h2>Find a PG that feels right.</h2><p>Compare the real price, meals and deposit before you send an enquiry.</p></div><span class="search-illustration">⌂</span></div>
+      <div class="public-search-hero"><div><p class="eyebrow">YOUR NEXT CHAPTER STARTS HERE</p><h2>Find a PG that feels right.</h2><p>Compare the real price, meals and deposit before you send an enquiry.</p></div><span class="search-illustration">${iconMarkup("building", 54)}</span></div>
       <form id="publicSearchForm" class="public-search-controls"><label>Search by area, PG or amenity<input name="q" placeholder="Search name, area or amenity"></label><label>City<input name="city" placeholder="Any city"></label><button class="button button-primary" type="submit">Search PGs</button></form>
       <div class="listing-heading"><div><h2>Places to stay</h2><p id="listingCount">${properties.length} PGs with public listings</p></div><span class="trust-note">No install needed to enquire</span></div>
       <div id="publicPropertyList" class="public-property-grid">${renderPublicPropertyCards(properties)}</div>
@@ -630,8 +902,8 @@ function renderPublicPropertyCards(properties) {
     const lowest = rates.length ? Math.min(...rates.map(rate => rate.price)) : null;
     const ratePeriod = rates.find(rate => rate.price === lowest)?.period;
     return `<article class="public-property-card">
-      <div class="public-property-cover ${escapeHtml(property.image)}"><span class="cover-house">⌂</span><span class="availability-badge">${property.availableBeds} beds available</span></div>
-      <div class="public-property-body"><div class="listing-city">${escapeHtml(property.city)} · PG accommodation</div><h3>${escapeHtml(property.name)}</h3><p class="listing-location">⌖ ${escapeHtml(property.location)}</p><p class="listing-description">${escapeHtml(property.description)}</p><div class="amenity-list">${property.amenities.slice(0, 4).map(amenity => `<span>${escapeHtml(amenity)}</span>`).join("")}</div><div class="listing-price-row"><span>From <strong>${money(lowest || 0)}</strong> / ${ratePeriod === "day" ? "day" : "month"}</span><button class="button button-primary" data-view-property="${escapeHtml(property.id)}">See prices &amp; details <span>→</span></button></div></div>
+      <div class="public-property-cover ${escapeHtml(property.image)}"><span class="cover-house">${iconMarkup("building", 46)}</span><span class="availability-badge">${property.availableBeds} beds available</span></div>
+      <div class="public-property-body"><div class="listing-city">${escapeHtml(property.city)} · PG accommodation</div><h3>${escapeHtml(property.name)}</h3><p class="listing-location">${iconMarkup("building", 13)} ${escapeHtml(property.location)}</p><p class="listing-description">${escapeHtml(property.description)}</p><div class="amenity-list">${property.amenities.slice(0, 4).map(amenity => `<span>${escapeHtml(amenity)}</span>`).join("")}</div><div class="listing-price-row"><span>From <strong>${money(lowest || 0)}</strong> / ${ratePeriod === "day" ? "day" : "month"}</span><button class="button button-primary" data-view-property="${escapeHtml(property.id)}">See prices &amp; details ${iconMarkup("arrow-right", 14)}</button></div></div>
     </article>`;
   }).join("");
 }
@@ -662,15 +934,15 @@ async function renderPublicProperty(moduleContent, property) {
   const canRequestStay = state.user?.role === "resident";
   moduleContent.innerHTML = `
     <section class="public-detail">
-      <button class="back-link" id="backToListings">← All PGs</button>
-      <div class="public-detail-header"><div class="public-property-cover detail-cover ${escapeHtml(property.image)}"><span class="cover-house">⌂</span><span class="availability-badge">${property.availableBeds} beds available</span></div><div class="detail-title"><p class="eyebrow">${escapeHtml(property.city)} · VERIFIED LISTING</p><h2>${escapeHtml(property.name)}</h2><p>⌖ ${escapeHtml(property.location)}</p><p>${escapeHtml(property.description)}</p><div class="amenity-list">${property.amenities.map(amenity => `<span>${escapeHtml(amenity)}</span>`).join("")}</div></div></div>
+      <button class="back-link" id="backToListings">${iconMarkup("arrow-left", 15)} All PGs</button>
+      <div class="public-detail-header"><div class="public-property-cover detail-cover ${escapeHtml(property.image)}"><span class="cover-house">${iconMarkup("building", 46)}</span><span class="availability-badge">${property.availableBeds} beds available</span></div><div class="detail-title"><p class="eyebrow">${escapeHtml(property.city)} · VERIFIED LISTING</p><h2>${escapeHtml(property.name)}</h2><p>${iconMarkup("building", 13)} ${escapeHtml(property.location)}</p><p>${escapeHtml(property.description)}</p><div class="amenity-list">${property.amenities.map(amenity => `<span>${escapeHtml(amenity)}</span>`).join("")}</div></div></div>
       <div class="public-detail-grid">
         <section class="setup-panel"><div class="setup-panel-heading"><div><h2>Choose your stay</h2><p>Prices are per person. Food inclusion and deposits are shown clearly.</p></div></div><form id="stayRequestForm" class="stay-request-form">
           <div class="public-rates">${renderPublicPropertyRates(property, defaultRate?.id)}</div>
-          ${canRequestStay ? `<div class="resident-account-summary"><strong>Requesting as ${escapeHtml(state.user.fullName)}</strong><small>${escapeHtml(state.user.email)} · ${escapeHtml(state.user.phone)}</small></div>` : `<div class="resident-account-summary"><strong>Resident account required</strong><small>Sign in or create a resident account to send a stay request.</small><button class="text-button" type="button" id="residentSignIn">Sign in / register →</button></div>`}
+          ${canRequestStay ? `<div class="resident-account-summary"><strong>Requesting as ${escapeHtml(state.user.fullName)}</strong><small>${escapeHtml(state.user.email)} · ${escapeHtml(state.user.phone)}</small></div>` : `<div class="resident-account-summary"><strong>Resident account required</strong><small>Sign in or create a resident account to send a stay request.</small><button class="text-button" type="button" id="residentSignIn">Sign in / register ${iconMarkup("arrow-right", 14)}</button></div>`}
           <div class="request-date-row"><label>Move-in date<input name="moveIn" type="date" required min="${new Date().toISOString().slice(0, 10)}"></label><label>Stay length<input name="stayLength" type="number" min="${defaultRate?.minimumStay || 1}" max="365" value="${defaultRate?.minimumStay || 1}" required><small id="stayLengthUnit">${defaultRate?.period === "day" ? "Days" : "Months"}</small></label></div>
           <div id="selectedRateSummary" class="selected-rate-summary"></div>
-          <button class="button button-primary request-submit" type="submit" ${canRequestStay ? "" : "disabled"}>Request this stay <span>→</span></button>
+          <button class="button button-primary request-submit" type="submit" ${canRequestStay ? "" : "disabled"}>Request this stay ${iconMarkup("arrow-right", 15)}</button>
           <p class="privacy-note">The owner reviews your request before confirming a room. No payment is collected now.</p>
         </form></section>
         <aside class="detail-side">
@@ -705,7 +977,7 @@ async function renderPublicProperty(moduleContent, property) {
     body.stayLength = Number(body.stayLength);
     try {
       await api("/api/stay-requests", { method: "POST", body: JSON.stringify(body) });
-      form.innerHTML = `<div class="request-success"><span>✓</span><h2>Request sent to ${escapeHtml(property.name)}</h2><p>The owner will review your selected stay and get back to you. You can track the decision in your resident account.</p><button class="button button-primary" type="button" id="viewStayRequests">View my requests</button></div>`;
+      form.innerHTML = `<div class="request-success"><span class="feedback-icon success-icon">${iconMarkup("check-circle", 20)}</span><h2>Request sent to ${escapeHtml(property.name)}</h2><p>The owner will review your selected stay and get back to you. You can track the decision in your resident account.</p><button class="button button-primary" type="button" id="viewStayRequests">View my requests</button></div>`;
       form.querySelector("#viewStayRequests").addEventListener("click", () => setPage("Resident app"));
     } catch (error) {
       showToast(error.message);
@@ -727,7 +999,7 @@ async function renderOperations(moduleContent) {
   const resolvedCount = tickets.filter(ticket => ticket.status === "resolved").length;
   moduleContent.innerHTML = `
     <section class="service-desk">
-      <div class="service-desk-intro"><div><p class="eyebrow">PROPERTY OPERATIONS</p><h2>Resident service desk</h2><p>Receive requests, set the priority, assign a team member and keep the resident updated until it’s resolved.</p></div><span class="service-desk-icon">⌁</span></div>
+      <div class="service-desk-intro"><div><p class="eyebrow">PROPERTY OPERATIONS</p><h2>Resident service desk</h2><p>Receive requests, set the priority, assign a team member and keep the resident updated until it’s resolved.</p></div><span class="service-desk-icon">${iconMarkup("wrench", 35)}</span></div>
       <div class="ticket-metrics"><article><span>Needs assignment</span><strong>${newCount}</strong></article><article><span>Being handled</span><strong>${activeCount}</strong></article><article><span>Awaiting resident</span><strong>${resolvedCount}</strong></article></div>
       <div class="ticket-filters"><label>Property<select id="ticketPropertyFilter"><option value="all">All properties</option>${state.properties.map(property => `<option value="${escapeHtml(property.id)}" ${property.id === selectedProperty ? "selected" : ""}>${escapeHtml(property.name)}</option>`).join("")}</select></label><label>Requests<select id="ticketStatusFilter"><option value="open" ${selectedStatus === "open" ? "selected" : ""}>Open requests</option><option value="all" ${selectedStatus === "all" ? "selected" : ""}>All requests</option>${Object.entries(ticketStatusLabels).map(([status, label]) => `<option value="${status}" ${status === selectedStatus ? "selected" : ""}>${escapeHtml(label)}</option>`).join("")}</select></label><span>${visibleTickets.length} ${visibleTickets.length === 1 ? "request" : "requests"}</span></div>
       <div class="owner-ticket-list">${visibleTickets.length ? visibleTickets.map(ticket => {
@@ -774,34 +1046,179 @@ async function renderOperations(moduleContent) {
 
 async function renderStaffWorkspace(moduleContent) {
   if (state.user.role === "owner") {
-    const staff = await api("/api/staff");
+    const directory = await api("/api/owner/staff-management");
     const selectedProperty = moduleContent.querySelector("#inviteProperty")?.value || state.properties[0]?.id;
     moduleContent.innerHTML = `
-      <section class="setup-panel">
-        <div class="setup-panel-heading"><div><h2>Team &amp; staff access</h2><p>Invite staff to a specific PG. Invitation codes can be used once and expire after 48 hours.</p></div><span class="setup-icon">♧</span></div>
-        ${state.properties.length ? `<form id="staffInviteForm" class="staff-invite-form"><label>Property<select id="inviteProperty" name="propertyId">${state.properties.map(property => `<option value="${escapeHtml(property.id)}" ${property.id === selectedProperty ? "selected" : ""}>${escapeHtml(property.name)}</option>`).join("")}</select></label><button class="button button-primary" type="submit">Create staff invitation <span>→</span></button></form><div id="staffInviteResult"></div>` : `<div class="empty-state">Create a PG property before inviting staff.</div>`}
-        <div class="staff-directory">${staff.length ? staff.map(member => `<article class="staff-directory-row"><span class="staff-directory-avatar">${escapeHtml(member.name.split(" ").map(part => part[0]).join("").slice(0, 2))}</span><span><strong>${escapeHtml(member.name)}</strong><small>${escapeHtml(member.role)} · ${member.active ? "Active" : "Inactive"}</small></span><small>${member.propertyIds.map(id => state.properties.find(property => property.id === id)?.name || "").filter(Boolean).join(", ")}</small></article>`).join("") : `<div class="empty-state">No staff members yet. Create an invitation to get started.</div>`}</div>
+      <section class="setup-panel staff-management">
+        <div class="setup-panel-heading"><div><h2>Manage your staff</h2><p>Invite team members to a property. They’ll set their own password using a single-use link that expires after 48 hours.</p></div><span class="setup-icon">${iconMarkup("users", 16)}</span></div>
+        ${state.properties.length ? `<form id="staffInviteForm" class="staff-invite-form" novalidate>
+          <label>Full name<input name="name" required minlength="2" maxlength="100" autocomplete="name" placeholder="Staff member's name"><small class="field-error" data-error-for="name" aria-live="polite"></small></label>
+          <label>Email address<input name="email" type="email" required maxlength="254" autocomplete="email" placeholder="name@example.com"><small class="field-error" data-error-for="email" aria-live="polite"></small></label>
+          <label>Mobile number <span class="optional-label">Optional</span><input name="phone" type="tel" maxlength="30" autocomplete="tel" placeholder="+91 phone number"><small class="field-error" data-error-for="phone" aria-live="polite"></small></label>
+          <label>Role / designation<input name="designation" required minlength="2" maxlength="100" placeholder="e.g. Property manager"><small class="field-error" data-error-for="designation" aria-live="polite"></small></label>
+          <label>Property<select id="inviteProperty" name="propertyId" required>${state.properties.map(property => `<option value="${escapeHtml(property.id)}" ${property.id === selectedProperty ? "selected" : ""}>${escapeHtml(property.name)}</option>`).join("")}</select><small class="field-error" data-error-for="propertyId" aria-live="polite"></small></label>
+          <button class="button button-primary" type="submit">Send invitation ${iconMarkup("arrow-right", 15)}</button>
+        </form><p class="local-mail-note">${iconMarkup("info", 14)} Email is in local preview mode. Open the preview below to copy the activation link.</p>` : `<div class="empty-state">Create a PG property before inviting staff.</div>`}
+        <div id="staffEmailPreview" class="staff-email-preview hidden"></div>
+        <section class="staff-management-section"><h3>Invitations</h3>
+          <div class="staff-directory">${directory.invitations.length ? directory.invitations.map(invitation => `<article class="staff-directory-row">
+            <span class="staff-directory-avatar" aria-hidden="true">${escapeHtml((invitation.name || invitation.email || "?").split(/\s+/).slice(0, 2).map(part => part[0]).join("").toUpperCase())}</span>
+            <span><strong>${escapeHtml(invitation.name || "Staff invitation")}</strong><small>${escapeHtml(invitation.email || "")} · ${escapeHtml(invitation.designation || "Staff")}</small></span>
+            <small>${escapeHtml(invitation.propertyName)} · Expires ${escapeHtml(new Date(invitation.expiresAt).toLocaleString())}</small>
+            <span class="staff-status-badge status-${escapeHtml(invitation.status)}">${escapeHtml(invitation.status)}</span>
+            <span class="staff-row-actions">${invitation.status === "pending" ? `<button class="button button-secondary" type="button" data-invitation-preview="${escapeHtml(invitation.id)}">Preview email</button><button class="button button-secondary" type="button" data-invitation-resend="${escapeHtml(invitation.id)}">Resend</button><button class="button button-danger" type="button" data-invitation-revoke="${escapeHtml(invitation.id)}">Revoke</button>` : ["expired", "revoked"].includes(invitation.status) ? `<button class="button button-secondary" type="button" data-invitation-resend="${escapeHtml(invitation.id)}">Resend invitation</button>` : ""}</span>
+          </article>`).join("") : `<div class="empty-state">No invitations yet. Add a team member to get started.</div>`}</div>
+        </section>
+        <section class="staff-management-section"><h3>Staff members</h3>
+          <div class="staff-filter-row">
+            <label>Search staff<input id="staffSearch" type="search" placeholder="Name, email or designation"></label>
+            <label>Account status<select id="staffStatusFilter"><option value="all">All staff</option><option value="active">Active</option><option value="inactive">Inactive</option></select></label>
+            <span id="staffCount"></span>
+          </div>
+          <div class="staff-directory" id="staffMemberList"></div>
+        </section>
       </section>`;
-    const form = moduleContent.querySelector("#staffInviteForm");
-    if (form) form.addEventListener("submit", async event => {
-      event.preventDefault();
-      const propertyId = form.elements.propertyId.value;
+    const staffList = moduleContent.querySelector("#staffMemberList");
+    const renderStaffMembers = () => {
+      const query = moduleContent.querySelector("#staffSearch").value.trim().toLowerCase();
+      const status = moduleContent.querySelector("#staffStatusFilter").value;
+      const filtered = directory.staff.filter(member =>
+        (status === "all" || (member.active ? "active" : "inactive") === status) &&
+        `${member.name} ${member.email} ${member.designation} ${member.phone}`.toLowerCase().includes(query)
+      );
+      moduleContent.querySelector("#staffCount").textContent = `${filtered.length} of ${directory.staff.length} staff`;
+      staffList.innerHTML = filtered.length ? filtered.map(member => `<article class="staff-directory-row">
+        <span class="staff-directory-avatar" aria-hidden="true">${escapeHtml(member.name.split(/\s+/).slice(0, 2).map(part => part[0]).join("").toUpperCase())}</span>
+        <span><strong>${escapeHtml(member.name)}</strong><small>${escapeHtml(member.email)} · ${escapeHtml(member.designation)}${member.phone ? ` · ${escapeHtml(member.phone)}` : ""}</small></span>
+        <small>${member.properties.map(property => escapeHtml(property.name)).join(", ")}</small>
+        <span class="staff-status-badge ${member.active ? "status-active" : "status-inactive"}">${member.active ? "Active" : "Inactive"}</span>
+        <span class="staff-row-actions">
+          <button class="button button-secondary" type="button" data-staff-edit="${escapeHtml(member.id)}">Edit</button>
+          <button class="button button-secondary" type="button" data-staff-active="${escapeHtml(member.id)}" data-next-active="${!member.active}">${member.active ? "Deactivate" : "Activate"}</button>
+          <button class="button button-danger" type="button" data-staff-delete="${escapeHtml(member.id)}">Delete</button>
+        </span>
+      </article>`).join("") : `<div class="empty-state">${directory.staff.length ? "No staff match these filters." : "Staff who accept their invitation will appear here."}</div>`;
+    };
+    renderStaffMembers();
+    moduleContent.querySelector("#staffSearch").addEventListener("input", renderStaffMembers);
+    moduleContent.querySelector("#staffStatusFilter").addEventListener("change", renderStaffMembers);
+    staffList.addEventListener("click", async event => {
+      const button = event.target.closest("[data-staff-edit], [data-staff-active], [data-staff-delete]");
+      if (!button) return;
+      const member = directory.staff.find(item => item.id === (button.dataset.staffEdit || button.dataset.staffActive || button.dataset.staffDelete));
+      if (!member) return;
+      if (button.dataset.staffEdit) {
+        const form = document.getElementById("staffEditForm");
+        form.dataset.staffId = member.id;
+        form.elements.name.value = member.name;
+        form.querySelector("#staffEditEmail").value = member.email;
+        form.elements.phone.value = member.phone || "";
+        form.elements.designation.value = member.designation;
+        form.querySelector("#staffEditProperties").innerHTML = state.properties.map(property => `
+          <label class="staff-property-option"><input type="checkbox" name="propertyIds" value="${escapeHtml(property.id)}" ${member.properties.some(item => item.id === property.id) ? "checked" : ""}><span>${escapeHtml(property.name)}</span></label>`).join("");
+        document.getElementById("staffEditFeedback").classList.add("hidden");
+        document.getElementById("staffEditDialog").showModal();
+        return;
+      }
+      if (button.dataset.staffDelete) {
+        if (!window.confirm(`Permanently remove ${member.name}'s account? Open service requests must be reassigned first; historical request notes will be retained.`)) return;
+        button.disabled = true;
+        try {
+          await api(`/api/owner/staff/${encodeURIComponent(member.id)}`, { method: "DELETE", body: JSON.stringify({}) });
+          showToast("Staff account removed.", "success");
+          await renderStaffWorkspace(moduleContent);
+        } catch (error) {
+          showToast(error.message, "error");
+          button.disabled = false;
+        }
+        return;
+      }
+      button.disabled = true;
       try {
-        const invitation = await api("/api/owner/staff-invitations", { method: "POST", body: JSON.stringify({ propertyId }) });
-        const result = moduleContent.querySelector("#staffInviteResult");
-        result.innerHTML = `<div class="invite-result"><div><strong>Invitation created for ${escapeHtml(invitation.property)}</strong><small>Share this one-time code with your staff member. It expires ${new Date(invitation.expiresAt).toLocaleString()}.</small></div><code>${escapeHtml(invitation.invitationCode)}</code><button class="button button-secondary" type="button" id="copyInviteCode">Copy code</button></div>`;
-        result.querySelector("#copyInviteCode").addEventListener("click", async () => {
-          try {
-            await navigator.clipboard.writeText(invitation.invitationCode);
-            showToast("Invitation code copied.");
-          } catch {
-            showToast("Select and copy the invitation code.");
-          }
-        });
+        const active = button.dataset.nextActive === "true";
+        await api(`/api/owner/staff/${encodeURIComponent(member.id)}`, { method: "PATCH", body: JSON.stringify({ active }) });
+        showToast(active ? "Staff account activated." : "Staff account deactivated and sessions revoked.", active ? "success" : "warning");
+        await renderStaffWorkspace(moduleContent);
       } catch (error) {
-        showToast(error.message);
+        showToast(error.message, "error");
+        button.disabled = false;
       }
     });
+    const form = moduleContent.querySelector("#staffInviteForm");
+    if (form) {
+      const validateField = input => {
+        const value = input.value.trim();
+        let message = "";
+        if (input.name === "name" && value.length < 2) message = "Please enter your full name.";
+        if (input.name === "email" && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) message = "Please enter a valid email address.";
+        if (input.name === "phone" && value) {
+          const digits = value.replace(/\D/g, "").length;
+          if (digits < 7 || digits > 15) message = "Enter a valid phone number or leave the field blank.";
+        }
+        if (input.name === "designation" && value.length < 2) message = "Enter a staff role or designation.";
+        if (input.name === "propertyId" && !value) message = "Choose a property.";
+        input.setAttribute("aria-invalid", message ? "true" : "false");
+        form.querySelector(`[data-error-for="${input.name}"]`).textContent = message;
+        return !message;
+      };
+      form.querySelectorAll("input, select").forEach(input => {
+        input.addEventListener("input", () => {
+          if (input.getAttribute("aria-invalid") === "true") validateField(input);
+        });
+        input.addEventListener("change", () => validateField(input));
+        input.addEventListener("blur", () => validateField(input));
+      });
+      form.addEventListener("submit", async event => {
+        event.preventDefault();
+        const inputs = [...form.querySelectorAll("input, select")];
+        if (!inputs.every(validateField)) return;
+        const payload = Object.fromEntries(new FormData(form).entries());
+        const submitButton = form.querySelector('[type="submit"]');
+        submitButton.disabled = true;
+        submitButton.textContent = "Sending invitation…";
+        try {
+          const invitation = await api("/api/owner/staff-invitations", { method: "POST", body: JSON.stringify(payload) });
+          showToast("Staff invitation created. Open its local email preview.", "success");
+          await renderStaffWorkspace(moduleContent);
+          await showStaffEmailPreview(invitation.id, moduleContent);
+        } catch (error) {
+          showToast(error.message, "error");
+          submitButton.disabled = false;
+          submitButton.innerHTML = `Send invitation ${iconMarkup("arrow-right", 15)}`;
+        }
+      });
+    }
+    moduleContent.querySelectorAll("[data-invitation-preview]").forEach(button => button.addEventListener("click", () => {
+      showStaffEmailPreview(button.dataset.invitationPreview, moduleContent).catch(error => showToast(error.message, "error"));
+    }));
+    moduleContent.querySelectorAll("[data-invitation-resend]").forEach(button => button.addEventListener("click", async () => {
+      button.disabled = true;
+      try {
+        await api(`/api/owner/staff-invitations/${encodeURIComponent(button.dataset.invitationResend)}/resend`, {
+          method: "POST", body: JSON.stringify({})
+        });
+        showToast("Invitation resent. The previous link is no longer valid.", "success");
+        await renderStaffWorkspace(moduleContent);
+        await showStaffEmailPreview(button.dataset.invitationResend, moduleContent);
+      } catch (error) {
+        showToast(error.message, "error");
+        button.disabled = false;
+      }
+    }));
+    moduleContent.querySelectorAll("[data-invitation-revoke]").forEach(button => button.addEventListener("click", async () => {
+      if (!window.confirm("Revoke this pending invitation? Its activation link will stop working.")) return;
+      button.disabled = true;
+      try {
+        await api(`/api/owner/staff-invitations/${encodeURIComponent(button.dataset.invitationRevoke)}/revoke`, {
+          method: "PATCH", body: JSON.stringify({})
+        });
+        showToast("Invitation revoked.", "warning");
+        await renderStaffWorkspace(moduleContent);
+      } catch (error) {
+        showToast(error.message, "error");
+        button.disabled = false;
+      }
+    }));
     return;
   }
 
@@ -837,11 +1254,32 @@ async function renderStaffWorkspace(moduleContent) {
   }));
 }
 
+async function showStaffEmailPreview(invitationId, moduleContent) {
+  const preview = await api(`/api/owner/staff-invitations/${encodeURIComponent(invitationId)}/email-preview`);
+  const container = moduleContent.querySelector("#staffEmailPreview");
+  if (!container) return;
+  container.classList.remove("hidden");
+  container.innerHTML = `
+    <div class="email-preview-heading"><span class="feedback-icon success-icon" aria-hidden="true">${iconMarkup("check-circle", 17)}</span><div><h3>Local email preview</h3><p>Not delivered externally. Copy this secure activation link for local testing.</p></div></div>
+    <dl><dt>To</dt><dd>${escapeHtml(preview.to)}</dd><dt>Subject</dt><dd>${escapeHtml(preview.subject)}</dd></dl>
+    <p class="email-preview-message">${escapeHtml(preview.message)}</p>
+    <a class="button button-primary" href="${escapeHtml(preview.invitationUrl)}" target="_blank" rel="noopener">Open activation page ${iconMarkup("external", 14)}</a>
+    <button class="button button-secondary" id="copyStaffActivationLink" type="button">${iconMarkup("copy", 14)} Copy activation link</button>`;
+  container.querySelector("#copyStaffActivationLink").addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(preview.invitationUrl);
+      showToast("Activation link copied.", "success");
+    } catch {
+      showToast("Clipboard is unavailable. Use the Open activation page button.", "warning");
+    }
+  });
+}
+
 async function renderPlatformAdmin(moduleContent) {
   const registrations = await api("/api/admin/owner-registrations");
   moduleContent.innerHTML = `
     <section class="setup-panel">
-      <div class="setup-panel-heading"><div><h2>Owner verification queue</h2><p>Review new PG owner registrations before they can publish public listings.</p></div><span class="setup-icon">⚙</span></div>
+      <div class="setup-panel-heading"><div><h2>Owner verification queue</h2><p>Review new PG owner registrations before they can publish public listings.</p></div><span class="setup-icon">${iconMarkup("shield", 16)}</span></div>
       ${registrations.length ? `<div class="admin-registration-list">${registrations.map(owner => `<article class="admin-registration"><div><strong>${escapeHtml(owner.organizationName)}</strong><small>${escapeHtml(owner.fullName)} · ${escapeHtml(owner.email)}${owner.phone ? ` · ${escapeHtml(owner.phone)}` : ""}</small><small>Submitted ${new Date(owner.submittedAt).toLocaleString()}</small></div><div class="admin-registration-actions"><button class="button button-secondary" type="button" data-owner-decision="reject" data-owner-id="${escapeHtml(owner.userId)}">Reject</button><button class="button button-primary" type="button" data-owner-decision="approve" data-owner-id="${escapeHtml(owner.userId)}">Approve</button></div></article>`).join("")}</div>` : `<div class="empty-state">No owner registrations are waiting for review.</div>`}
     </section>`;
   moduleContent.querySelectorAll("[data-owner-decision]").forEach(button => button.addEventListener("click", async () => {
@@ -911,7 +1349,7 @@ async function renderPayments(moduleContent) {
       </div>
       <div class="setup-columns finance-forms">
         <section class="setup-panel">
-          <div class="setup-panel-heading"><div><h2>Record a resident payment</h2><p>Manually record rent, deposits or another transaction.</p></div><span class="setup-icon">₹</span></div>
+          <div class="setup-panel-heading"><div><h2>Record a resident payment</h2><p>Manually record rent, deposits or another transaction.</p></div><span class="setup-icon">${iconMarkup("wallet", 16)}</span></div>
           ${activeStays.length ? `<form id="recordPaymentForm" class="settings-form">
             <label>Resident stay<select name="stayId" required>${activeStays.map(stay => `<option value="${escapeHtml(stay.id)}">${escapeHtml(stay.resident.name)} · ${escapeHtml(stay.property)} · Room ${escapeHtml(stay.room)}</option>`).join("")}</select></label>
             <label>Payment type<select name="type"><option value="rent">Rent</option><option value="deposit">Deposit</option><option value="other">Other</option></select></label>
@@ -1046,10 +1484,16 @@ async function renderModule(page) {
   if (page === "Analytics") return renderAnalytics(moduleContent);
 }
 
-function setPage(page) {
+function setPage(page, { historyMode = "push" } = {}) {
   const allowedPages = allowedWorkspacePages();
   if (!allowedPages.includes(page)) return;
   state.page = page;
+  if (historyMode !== "none") {
+    const url = new URL(window.location.href);
+    url.searchParams.delete("auth");
+    url.searchParams.set("page", page);
+    history[historyMode === "replace" ? "replaceState" : "pushState"]({ page }, "", `${url.pathname}${url.search}${url.hash}`);
+  }
   document.querySelectorAll("[data-page]").forEach(button => {
     button.classList.toggle("active", button.dataset.page === page);
   });
@@ -1060,11 +1504,13 @@ function setPage(page) {
     renderDashboard();
     bindDashboardActions();
   } else {
-    const [title, description] = pageDescriptions[page] || [page, ""];
+    const [title, description] = page === "Staff workspace" && state.user.role === "owner"
+      ? ["Staff management", "Invite team members, review their activation status and manage access to your PGs."]
+      : pageDescriptions[page] || [page, ""];
     const primaryAction = page === "Properties" && state.user.role === "owner"
-      ? `<div class="heading-actions"><button class="button button-primary" id="modulePrimaryAction"><span>＋</span> Add a property</button></div>`
+      ? `<div class="heading-actions"><button class="button button-primary" id="modulePrimaryAction">${iconMarkup("plus", 15)} Add a property</button></div>`
       : ["Rates & notices", "Find a PG", "Resident app", "Operations", "Staff workspace", "Platform admin"].includes(page) ? "" :
-        `<div class="heading-actions"><button class="button button-primary" id="modulePrimaryAction"><span>＋</span> ${page === "Bookings & leads" ? "Add enquiry" : "Get started"}</button></div>`;
+        `<div class="heading-actions"><button class="button button-primary" id="modulePrimaryAction">${iconMarkup("plus", 15)} ${page === "Bookings & leads" ? "Add enquiry" : "Get started"}</button></div>`;
     const organizationName = state.dashboard?.organizationName || state.properties[0]?.name || state.user.organizationName || state.user.fullName;
     const pendingBanner = state.user.role === "owner" && state.user.status === "pending_review"
       ? `<div class="owner-review-banner">Your owner account is awaiting platform review. You can prepare private PG drafts; publishing and staff invitations are available after approval.</div>`
@@ -1114,6 +1560,11 @@ function bindDashboardActions() {
 function configureWorkspace() {
   const role = state.user.role;
   const allowedPages = allowedWorkspacePages();
+  const staffNavigation = document.querySelector('.nav-link[data-page="Staff workspace"]');
+  if (staffNavigation) {
+    staffNavigation.innerHTML = `<span class="nav-icon" data-lucide="users"></span>${role === "owner" ? "Staff management" : "Staff workspace"}`;
+    hydrateLucideIcons(staffNavigation);
+  }
   document.querySelectorAll(".nav-link, .mobile-nav-link").forEach(button => {
     const hidden = !allowedPages.includes(button.dataset.page);
     button.hidden = hidden;
@@ -1261,6 +1712,71 @@ function bindAppEvents() {
   const openAccount = () => document.getElementById("accountDialog").showModal();
   document.getElementById("profileButton").addEventListener("click", openAccount);
   document.getElementById("accountButton").addEventListener("click", openAccount);
+  document.getElementById("changePasswordButton").addEventListener("click", () => {
+    document.getElementById("accountDialog").close();
+    document.getElementById("changePasswordDialog").showModal();
+  });
+  document.getElementById("cancelChangePassword").addEventListener("click", () => {
+    document.getElementById("changePasswordForm").reset();
+    document.getElementById("changePasswordDialog").close();
+  });
+  document.getElementById("changePasswordForm").addEventListener("submit", async event => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const feedback = form.querySelector("#changePasswordFeedback");
+    const body = Object.fromEntries(new FormData(form).entries());
+    if (body.password !== body.confirmPassword) {
+      feedback.textContent = "Passwords do not match.";
+      feedback.className = "auth-message auth-message-error";
+      return;
+    }
+    const submit = form.querySelector('[type="submit"]');
+    submit.disabled = true;
+    feedback.classList.add("hidden");
+    try {
+      await api("/api/auth/change-password", { method: "POST", body: JSON.stringify(body) });
+      form.reset();
+      document.getElementById("changePasswordDialog").close();
+      showToast("Password updated. Other sessions have been signed out.", "success");
+    } catch (error) {
+      feedback.textContent = error.message;
+      feedback.className = "auth-message auth-message-error";
+    } finally {
+      submit.disabled = false;
+    }
+  });
+  document.getElementById("cancelStaffEdit").addEventListener("click", () => document.getElementById("staffEditDialog").close());
+  document.getElementById("staffEditForm").addEventListener("submit", async event => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const propertyIds = [...form.querySelectorAll('input[name="propertyIds"]:checked')].map(input => input.value);
+    const feedback = form.querySelector("#staffEditFeedback");
+    if (!propertyIds.length) {
+      feedback.textContent = "Assign the staff member to at least one property.";
+      feedback.className = "auth-message auth-message-error";
+      return;
+    }
+    const body = {
+      name: form.elements.name.value,
+      phone: form.elements.phone.value,
+      designation: form.elements.designation.value,
+      propertyIds
+    };
+    const submit = form.querySelector('[type="submit"]');
+    submit.disabled = true;
+    feedback.classList.add("hidden");
+    try {
+      await api(`/api/owner/staff/${encodeURIComponent(form.dataset.staffId)}`, { method: "PATCH", body: JSON.stringify(body) });
+      document.getElementById("staffEditDialog").close();
+      showToast("Staff profile updated.", "success");
+      await renderStaffWorkspace(document.getElementById("moduleContent"));
+    } catch (error) {
+      feedback.textContent = error.message;
+      feedback.className = "auth-message auth-message-error";
+    } finally {
+      submit.disabled = false;
+    }
+  });
   document.getElementById("signOutButton").addEventListener("click", async () => {
     try {
       await api("/api/auth/logout", { method: "POST", body: JSON.stringify({}) });
@@ -1310,7 +1826,7 @@ async function loadWorkspace() {
     const title = document.querySelector("#pageContent .page-heading h1");
     const firstName = state.user.fullName.split(" ")[0];
     const greeting = new Date().getHours() < 12 ? "Good morning" : new Date().getHours() < 18 ? "Good afternoon" : "Good evening";
-    if (title) title.innerHTML = `${greeting}, ${escapeHtml(firstName)} <span class="wave">✳</span>`;
+    if (title) title.innerHTML = `${greeting}, ${escapeHtml(firstName)} <span class="wave">${iconMarkup("sparkles", 16)}</span>`;
     const subtitle = document.querySelector("#pageContent .page-heading .heading-subtitle");
     if (subtitle) subtitle.textContent = state.properties.length
       ? `Live overview of ${state.properties.length} ${state.properties.length === 1 ? "property" : "properties"} and their latest activity.`
@@ -1318,14 +1834,18 @@ async function loadWorkspace() {
     const eyebrow = document.querySelector("#pageContent .page-heading .eyebrow");
     if (eyebrow) eyebrow.innerHTML = `<span class="live-dot"></span> ${escapeHtml(new Date().toLocaleDateString("en-IN", { weekday: "long", month: "long", day: "numeric", year: "numeric" }).toUpperCase())}`;
     state.overviewMarkup = document.getElementById("pageContent").innerHTML;
-    setPage("Overview");
+    const requestedPage = new URLSearchParams(window.location.search).get("page");
+    setPage(allowedWorkspacePages().includes(requestedPage) ? requestedPage : "Overview", { historyMode: "replace" });
   } else if (state.user.role === "resident") {
     const stay = await api("/api/occupier/stay");
-    setPage(stay.hasActiveStay ? "Resident app" : "Find a PG");
+    const requestedPage = new URLSearchParams(window.location.search).get("page");
+    setPage(allowedWorkspacePages().includes(requestedPage) ? requestedPage : stay.hasActiveStay ? "Resident app" : "Find a PG", { historyMode: "replace" });
   } else if (state.user.role === "staff") {
-    setPage("Staff workspace");
+    const requestedPage = new URLSearchParams(window.location.search).get("page");
+    setPage(allowedWorkspacePages().includes(requestedPage) ? requestedPage : "Staff workspace", { historyMode: "replace" });
   } else if (state.user.role === "admin") {
-    setPage("Platform admin");
+    const requestedPage = new URLSearchParams(window.location.search).get("page");
+    setPage(allowedWorkspacePages().includes(requestedPage) ? requestedPage : "Platform admin", { historyMode: "replace" });
   }
 }
 
@@ -1335,7 +1855,8 @@ async function loadApp() {
     state.user = session.user;
     state.csrfToken = session.csrfToken;
     if (!state.user) {
-      showAuthScreen("login", "resident");
+      if (new URLSearchParams(window.location.search).get("auth") === "forgot") showForgotPasswordScreen();
+      else showAuthScreen("login", "resident");
       bindAppEvents();
       return;
     }
@@ -1345,4 +1866,29 @@ async function loadApp() {
   }
 }
 
-document.addEventListener("DOMContentLoaded", loadApp);
+document.addEventListener("DOMContentLoaded", () => {
+  hydrateLucideIcons();
+  if (window.location.pathname === "/staff/activate") {
+    showStaffActivationPage(new URLSearchParams(window.location.search).get("token") || "");
+    return;
+  }
+  if (window.location.pathname === "/password-reset") {
+    showPasswordResetScreen(new URLSearchParams(window.location.search).get("token") || "");
+    return;
+  }
+  window.addEventListener("popstate", () => {
+    if (window.location.pathname === "/password-reset") {
+      showPasswordResetScreen(new URLSearchParams(window.location.search).get("token") || "");
+    } else if (state.user) {
+      const requestedPage = new URLSearchParams(window.location.search).get("page");
+      const allowedPages = allowedWorkspacePages();
+      const fallbackPage = allowedPages.includes(state.page) ? state.page : allowedPages[0];
+      setPage(allowedPages.includes(requestedPage) ? requestedPage : fallbackPage, { historyMode: "none" });
+    } else if (new URLSearchParams(window.location.search).get("auth") === "forgot") {
+      showForgotPasswordScreen();
+    } else {
+      showAuthScreen("login", "resident");
+    }
+  });
+  loadApp();
+});

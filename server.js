@@ -1,7 +1,7 @@
 const http = require("node:http");
 const fs = require("node:fs");
 const path = require("node:path");
-const { randomUUID } = require("node:crypto");
+const { randomBytes, randomUUID } = require("node:crypto");
 const database = require("./database");
 const auth = require("./auth");
 
@@ -16,6 +16,9 @@ const MIME_TYPES = {
 };
 const LEAD_STATUSES = ["New enquiry", "Follow-up", "Visit scheduled", "Booking", "Lost"];
 const RATE_IDS = ["day-with-food", "day-without-food", "month-with-food", "month-without-food"];
+const localInvitationEmails = new Map();
+const localPasswordResetPreviews = new Map();
+const localEmailPreviewEnabled = process.env.NODE_ENV !== "production";
 
 function sendJson(response, status, data) {
   response.writeHead(status, {
@@ -142,6 +145,7 @@ function publicProperty(property, data) {
 }
 
 const authAttempts = new Map();
+const passwordResetAttempts = new Map();
 
 function isAuthRateLimited(request) {
   const key = request.socket.remoteAddress || "unknown";
@@ -153,6 +157,23 @@ function isAuthRateLimited(request) {
   }
   record.count += 1;
   return record.count > 12;
+}
+
+function isLoopbackRequest(request) {
+  const address = String(request.socket.remoteAddress || "").toLowerCase();
+  return address === "::1" || address === "127.0.0.1" || address.startsWith("127.") || address.startsWith("::ffff:127.");
+}
+
+function isPasswordResetRateLimited(request) {
+  const key = request.socket.remoteAddress || "unknown";
+  const now = Date.now();
+  const record = passwordResetAttempts.get(key);
+  if (!record || now - record.startedAt > 15 * 60 * 1000) {
+    passwordResetAttempts.set(key, { startedAt: now, count: 1 });
+    return false;
+  }
+  record.count += 1;
+  return record.count > 5;
 }
 
 function requiredRole(method, pathname) {
@@ -339,10 +360,87 @@ async function handleApi(request, response, url) {
   }
   if (method === "GET" && pathname === "/api/auth/session") {
     const session = await auth.getSession(request);
+    if (session?.user.role === "staff" && !session.user.staffActive) {
+      await auth.endSession(response, session);
+      return sendJson(response, 200, { user: null, csrfToken: null });
+    }
     return sendJson(response, 200, {
       user: session?.user || null,
       csrfToken: session?.csrfToken || null
     });
+  }
+
+  if (method === "POST" && pathname === "/api/auth/password-reset-requests") {
+    if (!auth.sameOrigin(request)) return sendJson(response, 403, { error: "Cross-origin account requests are not allowed." });
+    const body = await readBody(request);
+    const previewId = localEmailPreviewEnabled && isLoopbackRequest(request) ? randomUUID() : null;
+    if (previewId && !isPasswordResetRateLimited(request) && validEmail(body.email)) {
+      const token = randomBytes(32).toString("base64url");
+      const expiresAt = new Date(Date.now() + 60 * 60 * 1000);
+      const account = await database.createPasswordResetToken({
+        id: randomUUID(),
+        emailNormalized: auth.normalizeEmail(body.email),
+        tokenHash: auth.sha256(token),
+        expiresAt
+      });
+      if (account) {
+        localPasswordResetPreviews.set(previewId, {
+          userId: account.userId,
+          email: account.email,
+          token,
+          expiresAt: expiresAt.toISOString()
+        });
+      }
+    }
+    return sendJson(response, 202, {
+      message: "If an account exists for that email address, password reset instructions will be available shortly.",
+      ...(previewId ? { localPreviewId: previewId } : {})
+    });
+  }
+
+  const resetPreviewMatch = pathname.match(/^\/api\/auth\/password-reset-preview\/([0-9a-f-]{36})$/i);
+  if (method === "GET" && resetPreviewMatch) {
+    if (!localEmailPreviewEnabled || !isLoopbackRequest(request)) return sendJson(response, 404, { error: "Password reset preview not found." });
+    const preview = localPasswordResetPreviews.get(resetPreviewMatch[1]);
+    if (!preview) return sendJson(response, 200, { available: false });
+    const resetUrl = new URL("/password-reset", url.origin);
+    resetUrl.searchParams.set("token", preview.token);
+    return sendJson(response, 200, {
+      available: true,
+      to: preview.email,
+      expiresAt: preview.expiresAt,
+      resetUrl: resetUrl.href,
+      delivery: "Local development preview; no email provider is configured."
+    });
+  }
+
+  const passwordResetMatch = pathname.match(/^\/api\/auth\/password-reset\/([A-Za-z0-9_-]+)$/);
+  if (passwordResetMatch && method === "GET") {
+    const reset = await database.getPasswordResetToken(auth.sha256(passwordResetMatch[1]));
+    if (!reset) return sendJson(response, 410, { error: "This reset link is invalid, expired or already used." });
+    return sendJson(response, 200, { valid: true, expiresAt: reset.expiresAt });
+  }
+  if (passwordResetMatch && method === "POST") {
+    if (!auth.sameOrigin(request)) return sendJson(response, 403, { error: "Cross-origin account requests are not allowed." });
+    const body = await readBody(request);
+    if (typeof body.password !== "string" || body.password.length < 12 || body.password.length > 128) {
+      return sendJson(response, 400, { error: "Password must contain 12–128 characters." });
+    }
+    if (typeof body.confirmPassword !== "string" || body.password !== body.confirmPassword) {
+      return sendJson(response, 400, { error: "Passwords do not match." });
+    }
+    try {
+      const result = await database.resetPasswordWithToken({
+        tokenHash: auth.sha256(passwordResetMatch[1]),
+        passwordHash: await auth.hashPassword(body.password)
+      });
+      for (const [id, preview] of localPasswordResetPreviews) {
+        if (preview.userId === result.userId) localPasswordResetPreviews.delete(id);
+      }
+      return sendJson(response, 200, { reset: true });
+    } catch (error) {
+      return accountError(response, error);
+    }
   }
 
   if ((pathname === "/api/auth/login" || pathname === "/api/auth/register") && method === "POST") {
@@ -355,7 +453,8 @@ async function handleApi(request, response, url) {
         return sendJson(response, 400, { error: "Enter a valid email address and password." });
       }
       const account = await database.findAuthUserByEmail(email);
-      if (!account || !(await auth.verifyPassword(body.password, account.passwordHash))) {
+      if (!account || !(await auth.verifyPassword(body.password, account.passwordHash)) ||
+        (account.role === "staff" && (!account.staffId || !account.staffActive))) {
         return sendJson(response, 401, { error: "Email or password is incorrect." });
       }
       if (account.status === "suspended") return sendJson(response, 403, { error: "This account is currently disabled. Contact platform support." });
@@ -392,19 +491,61 @@ async function handleApi(request, response, url) {
       } else if (body.role === "resident") {
         user = await database.createResidentAccount({ ...account, residentId: `resident-${randomUUID()}` });
       } else if (body.role === "staff") {
-        const invitationCode = cleanText(body.invitationCode, 100);
-        if (invitationCode.length < 20) return sendJson(response, 400, { error: "Enter the staff invitation code from your PG owner." });
-        user = await database.createStaffAccount({
-          ...account,
-          staffId: `staff-${randomUUID()}`,
-          staffRole: "Property staff",
-          invitationCodeHash: auth.sha256(invitationCode)
-        });
+        return sendJson(response, 400, { error: "Staff accounts must be activated through an owner invitation." });
       } else {
         return sendJson(response, 400, { error: "Choose owner, resident, or staff registration." });
       }
       const session = await auth.startSession(user, request, response);
       return sendJson(response, 201, { user: session.user, csrfToken: session.csrfToken });
+    } catch (error) {
+      return accountError(response, error);
+    }
+  }
+
+  const staffInvitationTokenMatch = pathname.match(/^\/api\/staff-invitations\/([A-Za-z0-9_-]+)$/);
+  if (method === "GET" && staffInvitationTokenMatch) {
+    const invitation = await database.getStaffInvitationByToken(auth.sha256(staffInvitationTokenMatch[1]));
+    if (!invitation) return sendJson(response, 404, { error: "This invitation link is invalid." });
+    if (invitation.status !== "pending") {
+      localInvitationEmails.delete(invitation.id);
+      const message = {
+        accepted: "This invitation has already been used.",
+        expired: "This invitation has expired.",
+        revoked: "This invitation has been revoked."
+      }[invitation.status] || "This invitation link is invalid.";
+      return sendJson(response, 410, { error: message });
+    }
+    return sendJson(response, 200, {
+      name: invitation.name,
+      email: invitation.email,
+      phone: invitation.phone,
+      designation: invitation.designation,
+      propertyName: invitation.propertyName,
+      organizationName: invitation.organizationName,
+      expiresAt: invitation.expiresAt
+    });
+  }
+
+  const staffActivationMatch = pathname.match(/^\/api\/staff-invitations\/([A-Za-z0-9_-]+)\/activate$/);
+  if (method === "POST" && staffActivationMatch) {
+    if (isAuthRateLimited(request)) return sendJson(response, 429, { error: "Too many account requests. Try again in 15 minutes." });
+    if (!auth.sameOrigin(request)) return sendJson(response, 403, { error: "Cross-origin account requests are not allowed." });
+    const body = await readBody(request);
+    if (typeof body.password !== "string" || !body.password) return sendJson(response, 400, { error: "Password is required." });
+    if (body.password.length < 8) return sendJson(response, 400, { error: "Password must contain at least 8 characters." });
+    if (body.password.length > 128) return sendJson(response, 400, { error: "Password must be 128 characters or fewer." });
+    if (typeof body.confirmPassword !== "string" || body.password !== body.confirmPassword) {
+      return sendJson(response, 400, { error: "Passwords do not match." });
+    }
+    try {
+      const activation = await database.activateStaffInvitation({
+        codeHash: auth.sha256(staffActivationMatch[1]),
+        userId: randomUUID(),
+        staffId: `staff-${randomUUID()}`,
+        passwordHash: await auth.hashPassword(body.password)
+      });
+      localInvitationEmails.delete(activation.invitationId);
+      return sendJson(response, 201, { activated: true });
     } catch (error) {
       return accountError(response, error);
     }
@@ -450,6 +591,25 @@ async function handleApi(request, response, url) {
     return sendJson(response, 403, { error: "Your session security token is invalid. Refresh and try again." });
   }
 
+  if (method === "POST" && pathname === "/api/auth/change-password") {
+    const body = await readBody(request);
+    if (typeof body.currentPassword !== "string" || typeof body.password !== "string" ||
+        body.password.length < 12 || body.password.length > 128 ||
+        typeof body.confirmPassword !== "string" || body.password !== body.confirmPassword) {
+      return sendJson(response, 400, { error: "Enter your current password and confirm a new password of 12–128 characters." });
+    }
+    const account = await database.findAuthUserByEmail(auth.normalizeEmail(user.email));
+    if (!account || !(await auth.verifyPassword(body.currentPassword, account.passwordHash))) {
+      return sendJson(response, 401, { error: "Your current password is incorrect." });
+    }
+    await database.updateAuthPassword({
+      userId: user.id,
+      passwordHash: await auth.hashPassword(body.password),
+      currentSessionTokenHash: session.tokenHash
+    });
+    return sendJson(response, 200, { changed: true });
+  }
+
   if (user.role === "owner" && user.status === "pending_review") {
     const draftPaths = pathname === "/api/dashboard" || pathname === "/api/properties" ||
       /^\/api\/properties\/[a-z0-9-]+(?:\/pricing|\/notices)?$/i.test(pathname) ||
@@ -457,9 +617,17 @@ async function handleApi(request, response, url) {
     if (!draftPaths) return sendJson(response, 403, { error: "Your owner account is awaiting platform review. You can prepare private PG drafts until approved." });
   }
 
+  if (user.role === "staff" && !user.staffActive) {
+    await database.deleteAuthSession(session.tokenHash);
+    return sendJson(response, 403, { error: "This staff account is inactive." });
+  }
   const data = user.role === "admin"
     ? { properties: [], notices: [], stays: [], stay: null, stayRequests: [], serviceRequests: [], staff: [] }
-    : await database.loadBusiness(user.role === "resident" ? { residentUserId: user.id } : { organizationId: user.organizationId });
+    : await database.loadBusiness(user.role === "resident"
+      ? { residentUserId: user.id }
+      : user.role === "staff"
+        ? { staffUserId: user.id, organizationId: user.organizationId }
+        : { organizationId: user.organizationId });
   const saveBusiness = () => database.saveBusiness(data, user.organizationId || data.properties[0]?.organizationId);
 
   if (method === "GET" && pathname === "/api/dashboard") {
@@ -564,22 +732,165 @@ async function handleApi(request, response, url) {
     return sendJson(response, 200, { user: reviewed, decision: body.decision });
   }
 
+  if (user.role === "owner" && method === "GET" && pathname === "/api/owner/staff-management") {
+    return sendJson(response, 200, await database.listOwnerStaff(user.organizationId));
+  }
+
   if (user.role === "owner" && method === "POST" && pathname === "/api/owner/staff-invitations") {
     if (user.status !== "active") return sendJson(response, 403, { error: "Owner approval is required before inviting staff." });
+    if (!localEmailPreviewEnabled) return sendJson(response, 503, { error: "Staff invitation email delivery is not configured." });
     const body = await readBody(request);
     const property = getProperty(data, cleanText(body.propertyId, 100));
     if (!property) return sendJson(response, 404, { error: "Property not found." });
-    const invitationCode = require("node:crypto").randomBytes(24).toString("base64url");
+    if (typeof body.name !== "string" || body.name.length > 100) return sendJson(response, 400, { error: "Please enter your full name." });
+    if (typeof body.email !== "string" || body.email.length > 254) return sendJson(response, 400, { error: "Please enter a valid email address." });
+    if (body.phone !== undefined && (typeof body.phone !== "string" || body.phone.length > 30)) {
+      return sendJson(response, 400, { error: "Enter a valid phone number or leave the field blank." });
+    }
+    if (typeof body.designation !== "string" || body.designation.length > 100) {
+      return sendJson(response, 400, { error: "Enter a staff role or designation." });
+    }
+    const name = cleanText(body.name, 100);
+    const email = cleanText(body.email, 254);
+    const phone = cleanText(body.phone, 30);
+    const designation = cleanText(body.designation, 100);
+    if (name.length < 2) return sendJson(response, 400, { error: "Please enter your full name." });
+    if (!validEmail(email)) return sendJson(response, 400, { error: "Please enter a valid email address." });
+    if (phone && !validPhone(phone)) return sendJson(response, 400, { error: "Enter a valid phone number or leave the field blank." });
+    if (designation.length < 2) return sendJson(response, 400, { error: "Enter a staff role or designation." });
+    const invitationToken = randomBytes(32).toString("base64url");
     const expiresAt = new Date(Date.now() + 48 * 60 * 60 * 1000);
-    await database.createStaffInvitation({
-      id: randomUUID(),
-      organizationId: user.organizationId,
-      propertyId: property.id,
-      codeHash: auth.sha256(invitationCode),
-      createdBy: user.id,
-      expiresAt
+    const invitationId = randomUUID();
+    try {
+      await database.createStaffInvitation({
+        id: invitationId,
+        organizationId: user.organizationId,
+        propertyId: property.id,
+        codeHash: auth.sha256(invitationToken),
+        createdBy: user.id,
+        expiresAt,
+        name,
+        email,
+        emailNormalized: auth.normalizeEmail(email),
+        phone,
+        designation
+      });
+    } catch (error) {
+      return accountError(response, error);
+    }
+    localInvitationEmails.set(invitationId, {
+      token: invitationToken,
+      email,
+      name,
+      designation,
+      property: property.name,
+      organization: data.organizationName || user.fullName,
+      expiresAt: expiresAt.toISOString()
     });
-    return sendJson(response, 201, { invitationCode, property: property.name, expiresAt: expiresAt.toISOString() });
+    return sendJson(response, 201, {
+      id: invitationId,
+      email,
+      property: property.name,
+      status: "pending",
+      expiresAt: expiresAt.toISOString(),
+      localEmailPreviewAvailable: true
+    });
+  }
+
+  const ownerStaffInvitationMatch = pathname.match(/^\/api\/owner\/staff-invitations\/([0-9a-f-]+)\/(email-preview|resend|revoke)$/i);
+  if (ownerStaffInvitationMatch) {
+    const invitationId = ownerStaffInvitationMatch[1];
+    const action = ownerStaffInvitationMatch[2].toLowerCase();
+    if (action === "email-preview" && method === "GET") {
+      if (!localEmailPreviewEnabled) return sendJson(response, 404, { error: "Local email preview is disabled." });
+      const invitation = await database.getOwnerStaffInvitation(invitationId, user.organizationId);
+      if (!invitation) return sendJson(response, 404, { error: "Invitation not found." });
+      if (invitation.status !== "pending") return sendJson(response, 410, { error: `This invitation is ${invitation.status}.` });
+      const email = localInvitationEmails.get(invitationId);
+      if (!email) return sendJson(response, 410, { error: "Local email preview is no longer available. Resend this invitation to create a fresh preview." });
+      const invitationUrl = new URL("/staff/activate", url.origin);
+      invitationUrl.searchParams.set("token", email.token);
+      return sendJson(response, 200, {
+        to: email.email,
+        subject: `Activate your Staywise staff account for ${email.property}`,
+        message: `Hello ${email.name},\n\n${email.organization} has invited you to join ${email.property} as ${email.designation}. Set your own password using the secure link below. This invitation expires in 48 hours and can only be used once.\n\n${invitationUrl.href}\n\nIf you were not expecting this invitation, you can ignore this message.`,
+        invitationUrl: invitationUrl.href,
+        expiresAt: email.expiresAt,
+        delivery: "Local development preview; no email provider is configured."
+      });
+    }
+    if (action === "resend" && method === "POST") {
+      if (!localEmailPreviewEnabled) return sendJson(response, 503, { error: "Staff invitation email delivery is not configured." });
+      const existing = await database.getOwnerStaffInvitation(invitationId, user.organizationId);
+      if (!existing) return sendJson(response, 404, { error: "Invitation not found." });
+      const invitationToken = randomBytes(32).toString("base64url");
+      const expiresAt = new Date(Date.now() + 48 * 60 * 60 * 1000);
+      await database.resendStaffInvitation({
+        id: invitationId,
+        organizationId: user.organizationId,
+        codeHash: auth.sha256(invitationToken),
+        expiresAt
+      });
+      localInvitationEmails.set(invitationId, {
+        token: invitationToken,
+        email: existing.email,
+        name: existing.name,
+        designation: existing.designation,
+        property: existing.propertyName,
+        organization: existing.organizationName,
+        expiresAt: expiresAt.toISOString()
+      });
+      return sendJson(response, 200, {
+        id: invitationId,
+        email: existing.email,
+        status: "pending",
+        expiresAt: expiresAt.toISOString(),
+        localEmailPreviewAvailable: true
+      });
+    }
+    if (action === "revoke" && method === "PATCH") {
+      await database.revokeStaffInvitation(invitationId, user.organizationId);
+      localInvitationEmails.delete(invitationId);
+      return sendJson(response, 200, { id: invitationId, status: "revoked" });
+    }
+  }
+
+  const ownerStaffMatch = pathname.match(/^\/api\/owner\/staff\/([a-z0-9-]+)$/i);
+  if (user.role === "owner" && ["PATCH", "DELETE"].includes(method) && ownerStaffMatch) {
+    if (method === "DELETE") {
+      await database.deleteOwnerStaff(ownerStaffMatch[1], user.organizationId);
+      return sendJson(response, 200, { id: ownerStaffMatch[1], deleted: true });
+    }
+    const body = await readBody(request);
+    if (body.active !== undefined) {
+      if (Object.keys(body).length !== 1 || typeof body.active !== "boolean") return sendJson(response, 400, { error: "Staff active status must be true or false." });
+      await database.setOwnerStaffActive(ownerStaffMatch[1], user.organizationId, body.active);
+      return sendJson(response, 200, { id: ownerStaffMatch[1], active: body.active });
+    }
+    if (Object.keys(body).some(field => !["name", "phone", "designation", "propertyIds"].includes(field))) {
+      return sendJson(response, 400, { error: "Unsupported staff profile update." });
+    }
+    const name = cleanText(body.name, 100);
+    const phone = cleanText(body.phone, 30);
+    const designation = cleanText(body.designation, 100);
+    const propertyIds = body.propertyIds;
+    if (name.length < 2 || typeof body.name !== "string" || body.name.length > 100) return sendJson(response, 400, { error: "Enter a staff name between 2 and 100 characters." });
+    if (body.phone !== undefined && (typeof body.phone !== "string" || body.phone.length > 30 || (phone && !validPhone(phone)))) return sendJson(response, 400, { error: "Enter a valid phone number or leave the field blank." });
+    if (designation.length < 2 || typeof body.designation !== "string" || body.designation.length > 100) return sendJson(response, 400, { error: "Enter a staff role or designation." });
+    if (!Array.isArray(propertyIds) || propertyIds.length < 1 || propertyIds.length > 100 ||
+        propertyIds.some(propertyId => typeof propertyId !== "string" || !propertyId.trim()) ||
+        new Set(propertyIds).size !== propertyIds.length) {
+      return sendJson(response, 400, { error: "Assign the staff member to at least one valid property." });
+    }
+    await database.updateOwnerStaff({
+      id: ownerStaffMatch[1],
+      organizationId: user.organizationId,
+      name,
+      phone,
+      designation,
+      propertyIds
+    });
+    return sendJson(response, 200, { id: ownerStaffMatch[1], updated: true });
   }
 
   if (method === "GET" && pathname === "/api/properties") return sendJson(response, 200, data.properties);
@@ -829,8 +1140,28 @@ async function handleApi(request, response, url) {
     const message = typeof body.message === "string" ? body.message.trim() : "";
     if (message.length > 500) return sendJson(response, 400, { error: "Staff update must be 500 characters or fewer." });
     if (["waiting_for_resident", "resolved"].includes(body.status) && !message) return sendJson(response, 400, { error: "Add a short update before asking the resident or marking this resolved." });
-    addServiceRequestUpdate(ticket, "staff", member.name, ticket.status, body.status, message || "Work started.");
-    await saveBusiness();
+    const fromStatus = ticket.status;
+    const updateId = randomUUID();
+    const update = await database.updateStaffServiceRequest({
+      requestId: ticket.id,
+      staffId: member.id,
+      staffName: member.name,
+      fromStatus,
+      toStatus: body.status,
+      message: message || "Work started.",
+      updateId
+    });
+    ticket.status = body.status;
+    ticket.updatedAt = update.createdAt;
+    ticket.updates.push({
+      id: updateId,
+      actorRole: "staff",
+      actorName: member.name,
+      fromStatus,
+      toStatus: body.status,
+      message: message || "Work started.",
+      createdAt: update.createdAt
+    });
     return sendJson(response, 200, serviceRequestView(ticket, data));
   }
 
@@ -1133,6 +1464,10 @@ const server = http.createServer(async (request, response) => {
   if (!["GET", "HEAD"].includes(request.method)) {
     response.writeHead(405, { Allow: "GET, HEAD" });
     return response.end("Method not allowed");
+  }
+  if (url.pathname === "/staff/activate" || url.pathname === "/password-reset") {
+    serveStatic(request, response, new URL("/index.html", url.origin));
+    return;
   }
   serveStatic(request, response, url);
 });

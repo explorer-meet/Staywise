@@ -232,7 +232,18 @@ async function initializeDatabase() {
 
 async function loadBusiness(options = {}) {
   let propertyRows;
-  if (options.residentUserId) {
+  if (options.staffUserId) {
+    [propertyRows] = await pool.execute(
+      `SELECT DISTINCT properties.*,
+        (SELECT COUNT(*) FROM stays occupancy WHERE occupancy.property_id = properties.id AND occupancy.status = 'active') AS active_occupancy
+       FROM properties
+       JOIN staff_properties ON staff_properties.property_id = properties.id
+       JOIN staff ON staff.id = staff_properties.staff_id
+       WHERE staff.user_id = ? AND staff.active = TRUE
+       ORDER BY properties.display_order, properties.id`,
+      [options.staffUserId]
+    );
+  } else if (options.residentUserId) {
     [propertyRows] = await pool.execute(
       `SELECT DISTINCT properties.*,
         (SELECT COUNT(*) FROM stays occupancy WHERE occupancy.property_id = properties.id AND occupancy.status = 'active') AS active_occupancy
@@ -424,11 +435,12 @@ function mapAuthUser(row) {
     status: row.status,
     organizationId: row.organization_id,
     staffId: row.staff_id || null,
+    staffActive: row.staff_id ? Boolean(row.staff_active) : null,
     residentId: row.resident_id || null
   };
 }
 
-const authUserSelect = `SELECT users.*, staff.id AS staff_id, residents.id AS resident_id
+const authUserSelect = `SELECT users.*, staff.id AS staff_id, staff.active AS staff_active, residents.id AS resident_id
   FROM users
   LEFT JOIN staff ON staff.user_id = users.id
   LEFT JOIN residents ON residents.user_id = users.id`;
@@ -465,6 +477,78 @@ async function findAuthSession(tokenHash) {
 
 async function deleteAuthSession(tokenHash) {
   await pool.execute("DELETE FROM auth_sessions WHERE token_hash = ?", [tokenHash]);
+}
+
+async function createPasswordResetToken(input) {
+  return transaction(async connection => {
+    const [users] = await connection.execute(
+      "SELECT id, email FROM users WHERE email_normalized = ? LIMIT 1 FOR UPDATE",
+      [input.emailNormalized]
+    );
+    if (!users.length) return null;
+    const user = users[0];
+    await connection.execute(
+      "UPDATE password_reset_tokens SET used_at = CURRENT_TIMESTAMP(3) WHERE user_id = ? AND used_at IS NULL",
+      [user.id]
+    );
+    await connection.execute(
+      `INSERT INTO password_reset_tokens (id, user_id, token_hash, created_at, expires_at)
+       VALUES (?, ?, ?, CURRENT_TIMESTAMP(3), ?)`,
+      [input.id, user.id, input.tokenHash, input.expiresAt]
+    );
+    return { userId: user.id, email: user.email };
+  });
+}
+
+async function getPasswordResetToken(tokenHash) {
+  const [rows] = await pool.execute(
+    `SELECT id, expires_at FROM password_reset_tokens
+     WHERE token_hash = ? AND used_at IS NULL AND expires_at > CURRENT_TIMESTAMP(3)
+     LIMIT 1`,
+    [tokenHash]
+  );
+  return rows[0] ? { id: rows[0].id, expiresAt: isoDateTime(rows[0].expires_at) } : null;
+}
+
+async function resetPasswordWithToken(input) {
+  return transaction(async connection => {
+    const [rows] = await connection.execute(
+      `SELECT id, user_id FROM password_reset_tokens
+       WHERE token_hash = ? AND used_at IS NULL AND expires_at > CURRENT_TIMESTAMP(3)
+       LIMIT 1 FOR UPDATE`,
+      [input.tokenHash]
+    );
+    if (!rows.length) {
+      const error = new Error("This reset link is invalid, expired or already used.");
+      error.statusCode = 410;
+      throw error;
+    }
+    const reset = rows[0];
+    await connection.execute(
+      "UPDATE users SET password_hash = ?, updated_at = CURRENT_TIMESTAMP(3) WHERE id = ?",
+      [input.passwordHash, reset.user_id]
+    );
+    await connection.execute(
+      "UPDATE password_reset_tokens SET used_at = CURRENT_TIMESTAMP(3) WHERE user_id = ? AND used_at IS NULL",
+      [reset.user_id]
+    );
+    await connection.execute("DELETE FROM auth_sessions WHERE user_id = ?", [reset.user_id]);
+    return { userId: reset.user_id };
+  });
+}
+
+async function updateAuthPassword(input) {
+  return transaction(async connection => {
+    const [result] = await connection.execute(
+      "UPDATE users SET password_hash = ?, updated_at = CURRENT_TIMESTAMP(3) WHERE id = ?",
+      [input.passwordHash, input.userId]
+    );
+    if (!result.affectedRows) throw new Error("Account was not found.");
+    await connection.execute(
+      "DELETE FROM auth_sessions WHERE user_id = ? AND token_hash <> ?",
+      [input.userId, input.currentSessionTokenHash]
+    );
+  });
 }
 
 async function createOwnerAccount(account) {
@@ -540,13 +624,348 @@ async function createPlatformAdminAccount(account) {
   return findAuthUserById(account.id);
 }
 
+function staffInvitationError(message, statusCode = 400) {
+  const error = new Error(message);
+  error.statusCode = statusCode;
+  return error;
+}
+
+function mapStaffInvitation(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    name: row.staff_name,
+    email: row.staff_email,
+    phone: row.staff_phone,
+    designation: row.staff_designation,
+    propertyId: row.property_id,
+    propertyName: row.property_name,
+    organizationName: row.organization_name,
+    status: row.invitation_status,
+    createdAt: isoDateTime(row.created_at),
+    expiresAt: isoDateTime(row.expires_at),
+    acceptedAt: isoDateTime(row.used_at),
+    revokedAt: isoDateTime(row.revoked_at)
+  };
+}
+
 async function createStaffInvitation(invitation) {
+  await transaction(async connection => {
+    await connection.execute(
+      `UPDATE organization_invitations SET invitation_status = 'expired'
+       WHERE invitation_status = 'pending' AND expires_at <= CURRENT_TIMESTAMP(3)`
+    );
+    const [existingUsers] = await connection.execute(
+      "SELECT id FROM users WHERE email_normalized = ? LIMIT 1",
+      [invitation.emailNormalized]
+    );
+    if (existingUsers.length) throw staffInvitationError("This email address is already registered.", 409);
+    const [existingInvitations] = await connection.execute(
+      "SELECT id FROM organization_invitations WHERE pending_email_normalized = ? LIMIT 1 FOR UPDATE",
+      [invitation.emailNormalized]
+    );
+    if (existingInvitations.length) throw staffInvitationError("A pending invitation already exists for this email address.", 409);
+    await connection.execute(
+      `INSERT INTO organization_invitations
+        (id, organization_id, property_id, role, code_hash, created_by, created_at, expires_at,
+         staff_name, staff_email, email_normalized, staff_phone, staff_designation, invitation_status)
+       VALUES (?, ?, ?, 'staff', ?, ?, CURRENT_TIMESTAMP(3), ?, ?, ?, ?, ?, ?, 'pending')`,
+      [
+        invitation.id, invitation.organizationId, invitation.propertyId, invitation.codeHash,
+        invitation.createdBy, invitation.expiresAt, invitation.name, invitation.email,
+        invitation.emailNormalized, invitation.phone, invitation.designation
+      ]
+    );
+  });
+}
+
+async function listOwnerStaff(organizationId) {
   await pool.execute(
-    `INSERT INTO organization_invitations
-      (id, organization_id, property_id, role, code_hash, created_by, created_at, expires_at)
-     VALUES (?, ?, ?, 'staff', ?, ?, CURRENT_TIMESTAMP(3), ?)`,
-    [invitation.id, invitation.organizationId, invitation.propertyId, invitation.codeHash, invitation.createdBy, invitation.expiresAt]
+    `UPDATE organization_invitations SET invitation_status = 'expired'
+     WHERE organization_id = ? AND invitation_status = 'pending' AND expires_at <= CURRENT_TIMESTAMP(3)`,
+    [organizationId]
   );
+  const [staffRows] = await pool.execute(
+    `SELECT staff.id, staff.name, staff.role, staff.active, users.email, users.phone,
+      staff_properties.property_id, properties.name AS property_name
+     FROM staff
+     JOIN users ON users.id = staff.user_id
+     LEFT JOIN staff_properties ON staff_properties.staff_id = staff.id
+     LEFT JOIN properties ON properties.id = staff_properties.property_id
+     WHERE users.organization_id = ?
+     ORDER BY staff.name, properties.name`,
+    [organizationId]
+  );
+  const staffById = new Map();
+  for (const row of staffRows) {
+    if (!staffById.has(row.id)) {
+      staffById.set(row.id, {
+        id: row.id, name: row.name, email: row.email, phone: row.phone,
+        designation: row.role, active: Boolean(row.active), properties: []
+      });
+    }
+    if (row.property_id) staffById.get(row.id).properties.push({ id: row.property_id, name: row.property_name });
+  }
+  const [invitationRows] = await pool.execute(
+    `SELECT invitations.*, properties.name AS property_name, organizations.name AS organization_name
+     FROM organization_invitations invitations
+     JOIN properties ON properties.id = invitations.property_id
+     JOIN organizations ON organizations.id = invitations.organization_id
+     WHERE invitations.organization_id = ? AND invitations.email_normalized IS NOT NULL
+     ORDER BY invitations.created_at DESC`,
+    [organizationId]
+  );
+  return {
+    staff: [...staffById.values()],
+    invitations: invitationRows.map(mapStaffInvitation)
+  };
+}
+
+async function getOwnerStaffInvitation(id, organizationId) {
+  await pool.execute(
+    `UPDATE organization_invitations SET invitation_status = 'expired'
+     WHERE id = ? AND organization_id = ? AND invitation_status = 'pending' AND expires_at <= CURRENT_TIMESTAMP(3)`,
+    [id, organizationId]
+  );
+  const [rows] = await pool.execute(
+    `SELECT invitations.*, properties.name AS property_name, organizations.name AS organization_name
+     FROM organization_invitations invitations
+     JOIN properties ON properties.id = invitations.property_id
+     JOIN organizations ON organizations.id = invitations.organization_id
+     WHERE invitations.id = ? AND invitations.organization_id = ? AND invitations.email_normalized IS NOT NULL
+     LIMIT 1`,
+    [id, organizationId]
+  );
+  return mapStaffInvitation(rows[0]);
+}
+
+async function resendStaffInvitation(invitation) {
+  await transaction(async connection => {
+    await connection.execute(
+      `UPDATE organization_invitations SET invitation_status = 'expired'
+       WHERE invitation_status = 'pending' AND expires_at <= CURRENT_TIMESTAMP(3)`
+    );
+    const [rows] = await connection.execute(
+      "SELECT * FROM organization_invitations WHERE id = ? AND organization_id = ? FOR UPDATE",
+      [invitation.id, invitation.organizationId]
+    );
+    const existing = rows[0];
+    if (!existing || !existing.email_normalized) throw staffInvitationError("Invitation not found.", 404);
+    if (existing.invitation_status === "accepted") throw staffInvitationError("This invitation has already been accepted.", 409);
+    const [existingUsers] = await connection.execute(
+      "SELECT id FROM users WHERE email_normalized = ? LIMIT 1",
+      [existing.email_normalized]
+    );
+    if (existingUsers.length) throw staffInvitationError("This email address is already registered.", 409);
+    const [otherInvitations] = await connection.execute(
+      "SELECT id FROM organization_invitations WHERE pending_email_normalized = ? AND id <> ? LIMIT 1 FOR UPDATE",
+      [existing.email_normalized, existing.id]
+    );
+    if (otherInvitations.length) throw staffInvitationError("A pending invitation already exists for this email address.", 409);
+    await connection.execute(
+      `UPDATE organization_invitations
+       SET code_hash = ?, created_at = CURRENT_TIMESTAMP(3), expires_at = ?,
+         invitation_status = 'pending', revoked_at = NULL, used_by = NULL, used_at = NULL
+       WHERE id = ? AND organization_id = ?`,
+      [invitation.codeHash, invitation.expiresAt, invitation.id, invitation.organizationId]
+    );
+  });
+}
+
+async function revokeStaffInvitation(id, organizationId) {
+  return transaction(async connection => {
+    await connection.execute(
+      `UPDATE organization_invitations SET invitation_status = 'expired'
+       WHERE id = ? AND organization_id = ? AND invitation_status = 'pending' AND expires_at <= CURRENT_TIMESTAMP(3)`,
+      [id, organizationId]
+    );
+    const [rows] = await connection.execute(
+      `SELECT id FROM organization_invitations
+       WHERE id = ? AND organization_id = ? AND invitation_status = 'pending' FOR UPDATE`,
+      [id, organizationId]
+    );
+    if (!rows.length) throw staffInvitationError("No pending invitation was found.", 404);
+    await connection.execute(
+      `UPDATE organization_invitations
+       SET invitation_status = 'revoked', revoked_at = CURRENT_TIMESTAMP(3)
+       WHERE id = ? AND organization_id = ?`,
+      [id, organizationId]
+    );
+  });
+}
+
+async function setOwnerStaffActive(id, organizationId, active) {
+  return transaction(async connection => {
+    const [rows] = await connection.execute(
+      `SELECT users.id AS user_id FROM staff
+       JOIN users ON users.id = staff.user_id
+       WHERE staff.id = ? AND users.organization_id = ? FOR UPDATE`,
+      [id, organizationId]
+    );
+    if (!rows.length) throw staffInvitationError("Staff member not found.", 404);
+    await connection.execute("UPDATE staff SET active = ? WHERE id = ?", [active, id]);
+    if (!active) await connection.execute("DELETE FROM auth_sessions WHERE user_id = ?", [rows[0].user_id]);
+  });
+}
+
+async function updateOwnerStaff(input) {
+  return transaction(async connection => {
+    const [staffRows] = await connection.execute(
+      `SELECT staff.id, staff.user_id FROM staff
+       JOIN users ON users.id = staff.user_id
+       WHERE staff.id = ? AND users.organization_id = ? FOR UPDATE`,
+      [input.id, input.organizationId]
+    );
+    if (!staffRows.length) throw staffInvitationError("Staff member not found.", 404);
+    const uniquePropertyIds = [...new Set(input.propertyIds)];
+    if (!uniquePropertyIds.length) throw staffInvitationError("Assign the staff member to at least one property.");
+    const [properties] = await connection.query(
+      `SELECT id FROM properties WHERE organization_id = ? AND id IN ${sqlIn(uniquePropertyIds)}`,
+      [input.organizationId, ...uniquePropertyIds]
+    );
+    if (properties.length !== uniquePropertyIds.length) throw staffInvitationError("Choose only properties in your organization.");
+    const [openRequests] = await connection.query(
+      `SELECT id FROM service_requests
+       WHERE assigned_staff_id = ? AND property_id NOT IN ${sqlIn(uniquePropertyIds)}
+         AND status NOT IN ('resolved', 'closed')
+       LIMIT 1`,
+      [input.id, ...uniquePropertyIds]
+    );
+    if (openRequests.length) throw staffInvitationError("Reassign this staff member’s open service requests before removing property access.", 409);
+    await connection.execute(
+      "UPDATE users SET full_name = ?, phone = ?, updated_at = CURRENT_TIMESTAMP(3) WHERE id = ?",
+      [input.name, input.phone, staffRows[0].user_id]
+    );
+    await connection.execute("UPDATE staff SET name = ?, role = ? WHERE id = ?", [input.name, input.designation, input.id]);
+    await connection.execute("DELETE FROM staff_properties WHERE staff_id = ?", [input.id]);
+    await insertRows(connection, "staff_properties", ["staff_id", "property_id"], uniquePropertyIds.map(propertyId => [input.id, propertyId]));
+  });
+}
+
+async function deleteOwnerStaff(id, organizationId) {
+  return transaction(async connection => {
+    const [staffRows] = await connection.execute(
+      `SELECT staff.user_id FROM staff
+       JOIN users ON users.id = staff.user_id
+       WHERE staff.id = ? AND users.organization_id = ? FOR UPDATE`,
+      [id, organizationId]
+    );
+    if (!staffRows.length) throw staffInvitationError("Staff member not found.", 404);
+    const userId = staffRows[0].user_id;
+    const [openRequests] = await connection.execute(
+      "SELECT id FROM service_requests WHERE assigned_staff_id = ? AND status NOT IN ('resolved', 'closed') LIMIT 1",
+      [id]
+    );
+    if (openRequests.length) throw staffInvitationError("Reassign this staff member’s open service requests before removing their account.", 409);
+    await connection.execute("UPDATE organization_invitations SET used_by = NULL WHERE used_by = ?", [userId]);
+    await connection.execute("DELETE FROM staff WHERE id = ?", [id]);
+    await connection.execute("DELETE FROM users WHERE id = ?", [userId]);
+  });
+}
+
+async function getStaffInvitationByToken(codeHash) {
+  await pool.execute(
+    `UPDATE organization_invitations SET invitation_status = 'expired'
+     WHERE code_hash = ? AND invitation_status = 'pending' AND expires_at <= CURRENT_TIMESTAMP(3)`,
+    [codeHash]
+  );
+  const [rows] = await pool.execute(
+    `SELECT invitations.*, properties.name AS property_name, organizations.name AS organization_name
+     FROM organization_invitations invitations
+     JOIN properties ON properties.id = invitations.property_id
+     JOIN organizations ON organizations.id = invitations.organization_id
+     WHERE invitations.code_hash = ? LIMIT 1`,
+    [codeHash]
+  );
+  return mapStaffInvitation(rows[0]);
+}
+
+async function activateStaffInvitation(activation) {
+  const result = await transaction(async connection => {
+    const [rows] = await connection.execute(
+      `SELECT *, expires_at <= CURRENT_TIMESTAMP(3) AS is_expired
+       FROM organization_invitations WHERE code_hash = ? FOR UPDATE`,
+      [activation.codeHash]
+    );
+    const invitation = rows[0];
+    if (!invitation) return { error: staffInvitationError("This invitation link is invalid.", 404) };
+    if (invitation.invitation_status !== "pending") {
+      const message = {
+        accepted: "This invitation has already been used.",
+        expired: "This invitation has expired.",
+        revoked: "This invitation has been revoked."
+      }[invitation.invitation_status] || "This invitation link is invalid.";
+      return { error: staffInvitationError(message, 410) };
+    }
+    if (Boolean(invitation.is_expired)) {
+      await connection.execute(
+        "UPDATE organization_invitations SET invitation_status = 'expired' WHERE id = ?",
+        [invitation.id]
+      );
+      return { error: staffInvitationError("This invitation has expired.", 410) };
+    }
+    const [existingUsers] = await connection.execute(
+      "SELECT id FROM users WHERE email_normalized = ? LIMIT 1",
+      [invitation.email_normalized]
+    );
+    if (existingUsers.length) return { error: staffInvitationError("This email address is already registered.", 409) };
+    await connection.execute(
+      `INSERT INTO users (id, full_name, email, email_normalized, phone, password_hash, role, status, organization_id, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, 'staff', 'active', ?, CURRENT_TIMESTAMP(3), CURRENT_TIMESTAMP(3))`,
+      [
+        activation.userId, invitation.staff_name, invitation.staff_email, invitation.email_normalized,
+        invitation.staff_phone, activation.passwordHash, invitation.organization_id
+      ]
+    );
+    await connection.execute(
+      "INSERT INTO staff (id, name, role, active, user_id) VALUES (?, ?, ?, TRUE, ?)",
+      [activation.staffId, invitation.staff_name, invitation.staff_designation, activation.userId]
+    );
+    await connection.execute(
+      "INSERT INTO staff_properties (staff_id, property_id) VALUES (?, ?)",
+      [activation.staffId, invitation.property_id]
+    );
+    await connection.execute(
+      `UPDATE organization_invitations
+       SET invitation_status = 'accepted', used_by = ?, used_at = CURRENT_TIMESTAMP(3)
+       WHERE id = ? AND invitation_status = 'pending'`,
+      [activation.userId, invitation.id]
+    );
+    return { userId: activation.userId, invitationId: invitation.id };
+  });
+  if (result.error) throw result.error;
+  return { user: await findAuthUserById(result.userId), invitationId: result.invitationId };
+}
+
+async function updateStaffServiceRequest(input) {
+  return transaction(async connection => {
+    const [rows] = await connection.execute(
+      `SELECT requests.* FROM service_requests requests
+       JOIN staff ON staff.id = requests.assigned_staff_id
+       JOIN staff_properties ON staff_properties.staff_id = staff.id AND staff_properties.property_id = requests.property_id
+       WHERE requests.id = ? AND requests.assigned_staff_id = ? AND staff.active = TRUE
+       FOR UPDATE`,
+      [input.requestId, input.staffId]
+    );
+    if (!rows.length) throw staffInvitationError("Only active staff assigned to this request can update it.", 403);
+    const request = rows[0];
+    if (request.status !== input.fromStatus) throw staffInvitationError("This request has changed. Refresh and try again.", 409);
+    const createdAt = new Date();
+    await connection.execute(
+      "UPDATE service_requests SET status = ?, updated_at = ? WHERE id = ?",
+      [input.toStatus, sqlDateTime(createdAt), input.requestId]
+    );
+    await connection.execute(
+      `INSERT INTO service_request_updates
+       (id, service_request_id, actor_role, actor_name, from_status, to_status, message, created_at)
+       VALUES (?, ?, 'staff', ?, ?, ?, ?, ?)`,
+      [
+        input.updateId, input.requestId, input.staffName, input.fromStatus,
+        input.toStatus, input.message, sqlDateTime(createdAt)
+      ]
+    );
+    return { createdAt: createdAt.toISOString() };
+  });
 }
 
 async function listPendingOwnerRegistrations() {
@@ -763,11 +1182,25 @@ module.exports = {
   createAuthSession,
   findAuthSession,
   deleteAuthSession,
+  createPasswordResetToken,
+  getPasswordResetToken,
+  resetPasswordWithToken,
+  updateAuthPassword,
   createOwnerAccount,
   createResidentAccount,
   createStaffAccount,
   createPlatformAdminAccount,
   createStaffInvitation,
+  listOwnerStaff,
+  getOwnerStaffInvitation,
+  resendStaffInvitation,
+  revokeStaffInvitation,
+  setOwnerStaffActive,
+  updateOwnerStaff,
+  deleteOwnerStaff,
+  getStaffInvitationByToken,
+  activateStaffInvitation,
+  updateStaffServiceRequest,
   listPendingOwnerRegistrations,
   reviewOwnerRegistration,
   loadResidentApplications,
