@@ -4,6 +4,7 @@ const path = require("node:path");
 const { randomBytes, randomUUID } = require("node:crypto");
 const database = require("./database");
 const auth = require("./auth");
+const { generatePaymentReceiptPdf } = require("./payment-receipt");
 
 const PORT = Number(process.env.PORT) || 3000;
 const ROOT = __dirname;
@@ -26,6 +27,18 @@ function sendJson(response, status, data) {
     "Cache-Control": "no-store"
   });
   response.end(JSON.stringify(data));
+}
+
+function sendPaymentReceipt(response, detail) {
+  const pdf = generatePaymentReceiptPdf(detail);
+  const receiptId = String(detail.payment.transactionReference || detail.payment.id).replace(/[^a-zA-Z0-9-]/g, "");
+  response.writeHead(200, {
+    "Content-Type": "application/pdf",
+    "Content-Disposition": `attachment; filename="receipt-${receiptId}.pdf"`,
+    "Content-Length": pdf.length,
+    "Cache-Control": "private, no-store"
+  });
+  response.end(pdf);
 }
 
 function readBody(request) {
@@ -147,8 +160,8 @@ function publicProperty(property, data) {
 const authAttempts = new Map();
 const passwordResetAttempts = new Map();
 
-function isAuthRateLimited(request) {
-  const key = request.socket.remoteAddress || "unknown";
+function isAuthRateLimited(request, scope = "global") {
+  const key = `${request.socket.remoteAddress || "unknown"}:${scope}`;
   const now = Date.now();
   const record = authAttempts.get(key);
   if (!record || now - record.startedAt > 15 * 60 * 1000) {
@@ -177,6 +190,7 @@ function isPasswordResetRateLimited(request) {
 }
 
 function requiredRole(method, pathname) {
+  if (pathname === "/api/auth/change-password") return null;
   if (pathname.startsWith("/api/admin/")) return "admin";
   if (pathname.startsWith("/api/occupier/")) return "resident";
   if (pathname.startsWith("/api/owner/")) return "owner";
@@ -211,11 +225,34 @@ function dateKey(value) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
 }
 
+function dateMonthKey(value) {
+  const dateOnly = String(value || "").slice(0, 10);
+  return validDate(dateOnly) ? dateOnly.slice(0, 7) : dateKey(value);
+}
+
 function monthWindow(offset = 0) {
   const date = new Date();
   date.setDate(1);
   date.setMonth(date.getMonth() + offset);
   return { key: dateKey(date), label: date.toLocaleDateString("en-IN", { month: "short" }) };
+}
+
+function parseDashboardFilters(url) {
+  const defaultMonth = monthWindow().key;
+  const month = url.searchParams.get("month") || defaultMonth;
+  const yearValue = url.searchParams.get("year");
+  const year = yearValue === null ? Number(month.slice(0, 4)) : Number(yearValue);
+  const from = url.searchParams.get("from") || "";
+  const to = url.searchParams.get("to") || "";
+  const propertyId = url.searchParams.get("propertyId") || "";
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month) ||
+      !Number.isInteger(year) || year < 2000 || year > 2100 ||
+      Number(month.slice(0, 4)) !== year ||
+      (from && !validDate(from)) || (to && !validDate(to)) ||
+      (from && to && from > to) || propertyId.length > 100) {
+    return null;
+  }
+  return { month, year, from, to, propertyId };
 }
 
 function relativeTime(value) {
@@ -230,7 +267,7 @@ function relativeTime(value) {
   return days < 30 ? `${days}d ago` : date.toLocaleDateString("en-IN", { day: "numeric", month: "short" });
 }
 
-function financialData(data, expenses = []) {
+function financialData(data, expenses = [], currentMonth = monthWindow().key) {
   const payments = data.stays.flatMap(stay => stay.paymentHistory.map(payment => {
     const property = getProperty(data, stay.propertyId);
     return {
@@ -243,41 +280,159 @@ function financialData(data, expenses = []) {
       type: payment.type || "rent"
     };
   })).sort((a, b) => String(b.date).localeCompare(String(a.date)));
-  const currentMonth = monthWindow().key;
-  const paidThisMonth = payments.filter(payment => payment.status.toLowerCase() === "paid" && dateKey(payment.date) === currentMonth);
+  const paidThisMonth = payments.filter(payment => payment.status.toLowerCase() === "paid" && dateMonthKey(payment.date) === currentMonth);
+  const rentCollectedThisMonth = paidThisMonth.filter(payment => payment.type === "rent")
+    .reduce((total, payment) => total + payment.amount, 0);
+  const paidForCurrentRentPeriod = payment => payment.type === "rent" &&
+    payment.status.toLowerCase() === "paid" &&
+    (payment.billingPeriod ? payment.billingPeriod === currentMonth : dateMonthKey(payment.date) === currentMonth);
   const unpaidDue = data.stays.filter(stay =>
     stay.status === "active" &&
-    dateKey(stay.nextDueDate) === currentMonth &&
-    !stay.paymentHistory.some(payment => payment.type === "rent" && payment.status.toLowerCase() === "paid" && dateKey(payment.date) === currentMonth)
+    dateMonthKey(stay.nextDueDate) === currentMonth &&
+    !stay.paymentHistory.some(paidForCurrentRentPeriod)
   );
+  const pendingPayments = payments.filter(payment => payment.status.toLowerCase() === "pending");
+  const failedPayments = payments.filter(payment => payment.status.toLowerCase() === "failed");
   return {
     payments,
     expenses,
     summary: {
+      totalCollected: payments.filter(payment => payment.status.toLowerCase() === "paid").reduce((total, payment) => total + payment.amount, 0),
       collectedThisMonth: paidThisMonth.reduce((total, payment) => total + payment.amount, 0),
+      rentCollectedThisMonth,
       paymentCountThisMonth: paidThisMonth.length,
       depositsHeld: payments.filter(payment => payment.type === "deposit" && payment.status.toLowerCase() === "paid").reduce((total, payment) => total + payment.amount, 0),
       rentDueThisMonth: unpaidDue.reduce((total, stay) => total + stay.contractedPrice, 0),
-      expensesThisMonth: expenses.filter(expense => dateKey(expense.date) === currentMonth).reduce((total, expense) => total + expense.amount, 0)
+      pendingAmount: pendingPayments.reduce((total, payment) => total + payment.amount, 0),
+      pendingPaymentCount: pendingPayments.length,
+      failedPaymentCount: failedPayments.length,
+      successfulPaymentCount: payments.filter(payment => payment.status.toLowerCase() === "paid").length,
+      expensesThisMonth: expenses.filter(expense => dateMonthKey(expense.date) === currentMonth).reduce((total, expense) => total + expense.amount, 0)
     }
   };
 }
 
-function dashboardData(data, leads, finance) {
+function dashboardData(data, leads, finance, filters) {
   const capacity = data.properties.reduce((total, property) => total + property.capacity, 0);
-  const occupied = data.properties.reduce((total, property) => total + property.occupied, 0);
+  const activeStays = data.stays.filter(stay => stay.status === "active");
+  const occupied = activeStays.length;
   const availableBeds = Math.max(0, capacity - occupied);
-  const activeLeads = leads.filter(lead => !["Booking", "Lost"].includes(lead.status));
+  const activeStaff = data.staff.filter(member => member.active).length;
+  const selectedMonth = filters.month;
+  const selectedYear = filters.year;
+  const currentMonthRent = payment => payment.type === "rent" &&
+    payment.status.toLowerCase() === "paid" &&
+    (payment.billingPeriod ? payment.billingPeriod === selectedMonth : dateMonthKey(payment.date) === selectedMonth);
+  const rentOutstanding = stay => stay.status === "active" &&
+    dateMonthKey(stay.nextDueDate) === selectedMonth &&
+    !stay.paymentHistory.some(currentMonthRent);
+  const outstandingRent = activeStays.filter(rentOutstanding).reduce((total, stay) => total + stay.contractedPrice, 0);
+  const expensesThisMonth = finance.expenses
+    .filter(expense => dateMonthKey(expense.date) === selectedMonth)
+    .reduce((total, expense) => total + expense.amount, 0);
+  const rentCollectedThisMonth = finance.summary.rentCollectedThisMonth;
+  const netRentAfterExpenses = rentCollectedThisMonth - expensesThisMonth;
+  const monthStart = `${selectedYear}-01`;
+  const monthEnd = `${selectedYear}-12`;
+  const rangeStart = filters.from || `${selectedYear}-01-01`;
+  const rangeEnd = filters.to || `${selectedYear}-12-31`;
+  const inRange = value => String(value || "").slice(0, 10) >= rangeStart && String(value || "").slice(0, 10) <= rangeEnd;
+  const monthly = Array.from({ length: 12 }, (_, index) => {
+    const key = `${selectedYear}-${String(index + 1).padStart(2, "0")}`;
+    const payments = finance.payments.filter(payment =>
+      payment.status.toLowerCase() === "paid" && String(payment.date).slice(0, 7) === key
+    );
+    return {
+      key,
+      label: new Date(Date.UTC(selectedYear, index, 15)).toLocaleDateString("en-IN", { month: "short" }),
+      revenue: payments.reduce((total, payment) => total + payment.amount, 0),
+      rent: payments.filter(payment => payment.type === "rent").reduce((total, payment) => total + payment.amount, 0),
+      expenses: finance.expenses.filter(expense => String(expense.date).slice(0, 7) === key)
+        .reduce((total, expense) => total + expense.amount, 0)
+    };
+  });
+  const roomKeys = new Set(activeStays.map(stay => `${stay.propertyId}:${stay.room}`));
+  const openRequests = data.serviceRequests.filter(ticket => !["resolved", "closed"].includes(ticket.status));
+  const maintenanceAlerts = openRequests.filter(ticket => ticket.category === "Maintenance");
+  const paidInRange = finance.payments.filter(payment => payment.status.toLowerCase() === "paid" && inRange(payment.date));
+  const expensesInRange = finance.expenses.filter(expense => inRange(expense.date));
+  const rangeRent = paidInRange.filter(payment => payment.type === "rent").reduce((total, payment) => total + payment.amount, 0);
+  const rangeCollections = paidInRange.reduce((total, payment) => total + payment.amount, 0);
+  const rangeExpenses = expensesInRange.reduce((total, expense) => total + expense.amount, 0);
+  const today = new Date().toISOString().slice(0, 10);
+  const checkInLimit = new Date(`${today}T00:00:00.000Z`);
+  checkInLimit.setUTCDate(checkInLimit.getUTCDate() + 30);
+  const checkInLimitDate = checkInLimit.toISOString().slice(0, 10);
+  const upcomingCheckIns = activeStays
+    .filter(stay => String(stay.startDate).slice(0, 10) >= today && String(stay.startDate).slice(0, 10) <= checkInLimitDate)
+    .sort((a, b) => String(a.startDate).localeCompare(String(b.startDate)))
+    .slice(0, 6)
+    .map(stay => ({
+      name: stay.resident.name,
+      property: getProperty(data, stay.propertyId)?.name || "Property",
+      room: stay.room,
+      bed: stay.bed,
+      date: stay.startDate
+    }));
+  const propertyPerformance = data.properties.map(property => {
+    const propertyStays = activeStays.filter(stay => stay.propertyId === property.id);
+    const propertyPayments = finance.payments.filter(payment => payment.propertyId === property.id);
+    const propertyExpenses = finance.expenses.filter(expense => expense.propertyId === property.id);
+    const collected = propertyPayments.filter(payment =>
+      payment.type === "rent" && payment.status.toLowerCase() === "paid" &&
+      String(payment.date).slice(0, 7) >= monthStart && String(payment.date).slice(0, 7) <= monthEnd
+    ).reduce((total, payment) => total + payment.amount, 0);
+    const expenses = propertyExpenses.filter(expense =>
+      String(expense.date).slice(0, 7) >= monthStart && String(expense.date).slice(0, 7) <= monthEnd
+    ).reduce((total, expense) => total + expense.amount, 0);
+    return {
+      id: property.id,
+      name: property.name,
+      totalBeds: property.capacity,
+      occupiedBeds: propertyStays.length,
+      availableBeds: Math.max(0, property.capacity - propertyStays.length),
+      occupancy: property.capacity ? Math.round(propertyStays.length / property.capacity * 100) : 0,
+      activeTenants: propertyStays.length,
+      rentCollected: collected,
+      expenses,
+      outstandingRent: propertyStays.filter(rentOutstanding).reduce((total, stay) => total + stay.contractedPrice, 0)
+    };
+  });
+  const tenantPayments = activeStays.map(stay => {
+    const rentPayments = stay.paymentHistory.filter(payment => payment.type === "rent");
+    const collected = rentPayments.filter(payment => currentMonthRent(payment))
+      .reduce((total, payment) => total + payment.amount, 0);
+    const latest = stay.paymentHistory[0];
+    return {
+      name: stay.resident.name,
+      property: getProperty(data, stay.propertyId)?.name || "Property",
+      room: stay.room,
+      rent: stay.contractedPrice,
+      collected,
+      outstanding: rentOutstanding(stay) ? stay.contractedPrice : 0,
+      nextDueDate: stay.nextDueDate,
+      lastPaymentDate: latest?.date || null
+    };
+  }).sort((a, b) => b.outstanding - a.outstanding || a.name.localeCompare(b.name)).slice(0, 10);
+  const recentTransactions = finance.payments.filter(payment => inRange(payment.date)).slice(0, 8);
+  const currency = amount => new Intl.NumberFormat("en-IN", {
+    style: "currency", currency: "INR", maximumFractionDigits: 0
+  }).format(amount);
+  const occupancyRate = capacity ? `${((occupied / capacity) * 100).toFixed(1)}%` : "0%";
   const stats = [
-    { label: "Occupancy rate", value: capacity ? `${((occupied / capacity) * 100).toFixed(1)}%` : "0%", change: capacity ? `${occupied} of ${capacity} beds` : "Add a property to begin", icon: "bed", tone: "mint" },
-    { label: "Collected this month", value: new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 }).format(finance.summary.collectedThisMonth), change: `${finance.summary.paymentCountThisMonth} recorded payments`, icon: "wallet", tone: "lavender" },
-    { label: "Active enquiries", value: String(activeLeads.length), change: `Across ${data.properties.length} ${data.properties.length === 1 ? "PG" : "PGs"}`, icon: "spark", tone: "peach" },
-    { label: "Available beds", value: String(availableBeds), change: `Across ${data.properties.length} ${data.properties.length === 1 ? "PG" : "PGs"}`, icon: "door", tone: "blue" }
+    { label: "Properties", value: String(data.properties.length), change: "In selected portfolio", icon: "building", tone: "blue" },
+    { label: "Rooms in active stays", value: String(roomKeys.size), change: "Room inventory is not tracked", icon: "door", tone: "lavender" },
+    { label: "Total beds", value: String(capacity), change: "Configured property capacity", icon: "bed", tone: "blue" },
+    { label: "Occupied beds", value: String(occupied), change: `${occupancyRate} occupancy`, icon: "bed", tone: "mint" },
+    { label: "Available beds", value: String(availableBeds), change: "Capacity less active stays", icon: "door", tone: "blue" },
+    { label: "Active tenants", value: String(activeStays.length), change: "Current active stays", icon: "users", tone: "mint" },
+    { label: "Active staff", value: String(activeStaff), change: "Assigned to your properties", icon: "users", tone: "lavender" },
+    { label: "Rent collected", value: currency(rentCollectedThisMonth), change: selectedMonth, icon: "wallet", tone: "mint" },
+    { label: "Outstanding rent", value: currency(outstandingRent), change: "Current due month only", icon: "wallet", tone: outstandingRent ? "peach" : "mint" },
+    { label: "Expenses", value: currency(expensesThisMonth), change: selectedMonth, icon: "wallet", tone: "peach" },
+    { label: "Net rent after expenses", value: currency(netRentAfterExpenses), change: "Paid rent minus recorded expenses", icon: "chart", tone: netRentAfterExpenses >= 0 ? "mint" : "peach" },
+    { label: "Occupancy rate", value: occupancyRate, change: `${occupied} of ${capacity} beds`, icon: "chart", tone: "lavender" }
   ];
-  const collectionMonths = Array.from({ length: 6 }, (_, index) => monthWindow(index - 5));
-  const collection = collectionMonths.map(month => finance.payments
-    .filter(payment => payment.status.toLowerCase() === "paid" && payment.type === "rent" && dateKey(payment.date) === month.key)
-    .reduce((total, payment) => total + payment.amount, 0));
   const events = [
     ...leads.map(lead => ({
       at: lead.added,
@@ -335,12 +490,54 @@ function dashboardData(data, leads, finance) {
     time: relativeTime(event.at),
     initials: event.name.split(/\s+/).slice(0, 2).map(part => part[0]).join("").toUpperCase()
   }));
+  const collection = monthly.map(period => period.rent);
   return {
     organizationName: data.organizationName,
     stats,
     collection,
-    collectionLabels: collectionMonths.map(month => month.label),
-    collectionTotal: finance.summary.collectedThisMonth,
+    collectionLabels: monthly.map(period => period.label),
+    collectionTotal: rentCollectedThisMonth,
+    filters: { month: selectedMonth, year: selectedYear, from: filters.from, to: filters.to, propertyId: filters.propertyId || "" },
+    summary: {
+      totalProperties: data.properties.length,
+      totalBeds: capacity,
+      occupiedBeds: occupied,
+      availableBeds,
+      activeTenants: activeStays.length,
+      activeStaff,
+      occupancyRate,
+      rentCollected: rentCollectedThisMonth,
+      outstandingRent,
+      expenses: expensesThisMonth,
+      netRentAfterExpenses,
+      rangeCollections,
+      rangeRent,
+      rangeExpenses,
+      rangeNetRentAfterExpenses: rangeRent - rangeExpenses,
+      openRequests: openRequests.length,
+      maintenanceAlerts: maintenanceAlerts.length
+    },
+    analytics: {
+      monthly,
+      propertyPerformance,
+      tenantPayments,
+      recentTransactions,
+      upcomingCheckIns,
+      openRequests: openRequests.slice(0, 8).map(ticket => ({
+        ...ticket,
+        propertyName: getProperty(data, ticket.propertyId)?.name || "Property"
+      })),
+      maintenanceAlerts: maintenanceAlerts.slice(0, 8).map(ticket => ({
+        ...ticket,
+        propertyName: getProperty(data, ticket.propertyId)?.name || "Property"
+      }))
+    },
+    dataCoverage: {
+      roomInventory: false,
+      checkoutDates: false,
+      historicalOccupancy: false,
+      previousRentBalances: false
+    },
     activity,
     tasks,
     properties: data.properties
@@ -444,11 +641,13 @@ async function handleApi(request, response, url) {
   }
 
   if ((pathname === "/api/auth/login" || pathname === "/api/auth/register") && method === "POST") {
-    if (isAuthRateLimited(request)) return sendJson(response, 429, { error: "Too many account requests. Try again in 15 minutes." });
     if (!auth.sameOrigin(request)) return sendJson(response, 403, { error: "Cross-origin account requests are not allowed." });
     const body = await readBody(request);
     if (pathname === "/api/auth/login") {
       const email = auth.normalizeEmail(body.email);
+      if (isAuthRateLimited(request, `login:${auth.sha256(email)}`)) {
+        return sendJson(response, 429, { error: "Too many account requests. Try again in 15 minutes." });
+      }
       if (!validEmail(email) || typeof body.password !== "string" || body.password.length > 128) {
         return sendJson(response, 400, { error: "Enter a valid email address and password." });
       }
@@ -463,6 +662,9 @@ async function handleApi(request, response, url) {
       return sendJson(response, 200, { user: session.user, csrfToken: session.csrfToken });
     }
 
+    if (isAuthRateLimited(request, "registration")) {
+      return sendJson(response, 429, { error: "Too many account requests. Try again in 15 minutes." });
+    }
     const fullName = cleanText(body.fullName, 100);
     const email = cleanText(body.email, 254);
     const phone = cleanText(body.phone, 30);
@@ -532,8 +734,7 @@ async function handleApi(request, response, url) {
     if (!auth.sameOrigin(request)) return sendJson(response, 403, { error: "Cross-origin account requests are not allowed." });
     const body = await readBody(request);
     if (typeof body.password !== "string" || !body.password) return sendJson(response, 400, { error: "Password is required." });
-    if (body.password.length < 8) return sendJson(response, 400, { error: "Password must contain at least 8 characters." });
-    if (body.password.length > 128) return sendJson(response, 400, { error: "Password must be 128 characters or fewer." });
+    if (!validPassword(body.password)) return sendJson(response, 400, { error: "Password must contain 12–128 characters." });
     if (typeof body.confirmPassword !== "string" || body.password !== body.confirmPassword) {
       return sendJson(response, 400, { error: "Passwords do not match." });
     }
@@ -558,7 +759,7 @@ async function handleApi(request, response, url) {
       const normalize = value => value.toLowerCase().replace(/[^a-z0-9]/g, "");
       const query = normalize(cleanText(url.searchParams.get("q") || "", 100));
       const properties = publicData.properties
-        .filter(property => property.published && property.capacity > property.occupied && property.rates.some(rate => rate.enabled))
+        .filter(property => property.ownerActive && !property.archived && property.active && property.published && property.capacity > property.occupied && property.rates.some(rate => rate.enabled))
         .filter(property => !city || property.city.toLowerCase().includes(city))
         .filter(property => !query || normalize(`${property.name} ${property.city} ${property.location} ${property.amenities.join(" ")}`).includes(query))
         .map(property => publicProperty(property, publicData));
@@ -566,7 +767,7 @@ async function handleApi(request, response, url) {
     }
     const propertyMatch = pathname.match(/^\/api\/public\/properties\/([a-z0-9-]+)$/i);
     const property = getProperty(publicData, propertyMatch[1]);
-    if (!property || !property.published || property.capacity <= property.occupied || !property.rates.some(rate => rate.enabled)) return sendJson(response, 404, { error: "This PG is not available for public discovery." });
+    if (!property || !property.ownerActive || property.archived || !property.active || !property.published || property.capacity <= property.occupied || !property.rates.some(rate => rate.enabled)) return sendJson(response, 404, { error: "This PG is not available for public discovery." });
     return sendJson(response, 200, publicProperty(property, publicData));
   }
 
@@ -585,7 +786,7 @@ async function handleApi(request, response, url) {
     return sendJson(response, 403, { error: user.status === "rejected" ? "Your owner registration was not approved." : "This account is currently disabled." });
   }
   const role = requiredRole(method, pathname);
-  if (user.role !== role) return sendJson(response, 403, { error: "Your account does not have access to this workspace." });
+  if (role && user.role !== role) return sendJson(response, 403, { error: "Your account does not have access to this workspace." });
   if (!auth.sameOrigin(request)) return sendJson(response, 403, { error: "Cross-origin requests are not allowed." });
   if (!["GET", "HEAD", "OPTIONS"].includes(method) && !auth.hasValidCsrfToken(session, request)) {
     return sendJson(response, 403, { error: "Your session security token is invalid. Refresh and try again." });
@@ -631,9 +832,58 @@ async function handleApi(request, response, url) {
   const saveBusiness = () => database.saveBusiness(data, user.organizationId || data.properties[0]?.organizationId);
 
   if (method === "GET" && pathname === "/api/dashboard") {
-    const ownerLeads = await database.loadLeads(user.organizationId);
-    const expenses = await database.loadExpenses(user.organizationId);
-    return sendJson(response, 200, dashboardData(data, ownerLeads, financialData(data, expenses)));
+    const filters = parseDashboardFilters(url);
+    if (!filters) return sendJson(response, 400, { error: "Choose a valid month, year and date range." });
+    const properties = filters.propertyId
+      ? data.properties.filter(property => String(property.id) === filters.propertyId)
+      : data.properties;
+    if (filters.propertyId && !properties.length) return sendJson(response, 404, { error: "Property not found in your portfolio." });
+    const propertyIds = new Set(properties.map(property => property.id));
+    const scopedData = filters.propertyId ? {
+      ...data,
+      properties,
+      stays: data.stays.filter(stay => propertyIds.has(stay.propertyId)),
+      stayRequests: data.stayRequests.filter(request => propertyIds.has(request.propertyId)),
+      serviceRequests: data.serviceRequests.filter(ticket => propertyIds.has(ticket.propertyId)),
+      notices: data.notices.filter(notice => propertyIds.has(notice.propertyId)),
+      staff: data.staff.filter(member => member.propertyIds.some(id => propertyIds.has(id)))
+    } : data;
+    const [ownerLeads, expenses] = await Promise.all([
+      database.loadLeads(user.organizationId),
+      database.loadExpenses(user.organizationId)
+    ]);
+    const scopedLeads = filters.propertyId ? ownerLeads.filter(lead => propertyIds.has(lead.propertyId)) : ownerLeads;
+    const scopedExpenses = filters.propertyId ? expenses.filter(expense => propertyIds.has(expense.propertyId)) : expenses;
+    const finance = financialData(scopedData, scopedExpenses, filters.month);
+    return sendJson(response, 200, dashboardData(scopedData, scopedLeads, finance, filters));
+  }
+
+  if (method === "GET" && pathname === "/api/admin/dashboard") {
+    const filters = parseDashboardFilters(url);
+    if (!filters || filters.from || filters.to || filters.propertyId) {
+      return sendJson(response, 400, { error: "Choose a valid month and year for the platform dashboard." });
+    }
+    return sendJson(response, 200, await database.loadPlatformDashboard(filters));
+  }
+  if (method === "GET" && ["/api/admin/organizations", "/api/admin/properties"].includes(pathname)) {
+    const page = Number(url.searchParams.get("page") || 1);
+    const status = cleanText(url.searchParams.get("status") || "all", 30);
+    const search = cleanText(url.searchParams.get("search") || "", 100);
+    if (!Number.isInteger(page) || page < 1) return sendJson(response, 400, { error: "Choose a valid page number." });
+    const allowedStatuses = pathname.endsWith("/organizations")
+      ? ["all", "active", "pending_review", "suspended", "rejected"]
+      : ["all", "active", "inactive", "archived"];
+    if (!allowedStatuses.includes(status)) return sendJson(response, 400, { error: "Choose a valid status filter." });
+    const filters = { page, pageSize: 10, status, search };
+    const result = pathname.endsWith("/organizations")
+      ? await database.listPlatformOwners(filters)
+      : await database.listPlatformProperties(filters);
+    return sendJson(response, 200, result);
+  }
+  if (method === "GET" && pathname === "/api/admin/activity") {
+    const page = Number(url.searchParams.get("page") || 1);
+    if (!Number.isInteger(page) || page < 1) return sendJson(response, 400, { error: "Choose a valid activity page." });
+    return sendJson(response, 200, await database.listPlatformAdminActivity({ page, pageSize: 20 }));
   }
 
   if (method === "GET" && pathname === "/api/residents") {
@@ -680,6 +930,99 @@ async function handleApi(request, response, url) {
     };
     await database.recordExpense(expense);
     return sendJson(response, 201, { ...expense, property: property.name });
+  }
+
+  const expenseMatch = pathname.match(/^\/api\/expenses\/([0-9a-f-]+)$/i);
+  if (expenseMatch && method === "PATCH") {
+    const body = await readBody(request);
+    const property = getProperty(data, cleanText(body.propertyId, 100));
+    const category = cleanText(body.category, 60);
+    const description = cleanText(body.description, 500);
+    const amount = Number(body.amount);
+    const expenseDate = cleanText(body.date, 10);
+    if (!property || !category || !description || !Number.isSafeInteger(amount) || amount < 1 || amount > 100000000 || !validDate(expenseDate)) {
+      return sendJson(response, 400, { error: "Choose a property and enter an expense category, description, valid amount and date." });
+    }
+    await database.updateOwnerExpense({
+      id: expenseMatch[1], organizationId: user.organizationId, propertyId: property.id,
+      category, description, amount, date: expenseDate
+    });
+    return sendJson(response, 200, { id: expenseMatch[1], propertyId: property.id, property: property.name, category, description, amount, date: expenseDate });
+  }
+
+  const paymentEditMatch = pathname.match(/^\/api\/payments\/([a-z0-9-]+)$/i);
+  if (paymentEditMatch && method === "PATCH") {
+    const body = await readBody(request);
+    const label = cleanText(body.label, 100);
+    const amount = Number(body.amount);
+    const paymentDate = cleanText(body.date, 10);
+    const type = cleanText(body.type, 20);
+    const status = cleanText(body.status, 20);
+    const reason = cleanText(body.reason, 500);
+    if (!label || !Number.isSafeInteger(amount) || amount < 1 || amount > 100000000 || !validDate(paymentDate) ||
+        !["rent", "deposit", "other"].includes(type) || !["Paid", "Pending"].includes(status) || reason.length < 3) {
+      return sendJson(response, 400, { error: "Enter valid payment details and a correction reason (3–500 characters)." });
+    }
+    if (status === "Paid" && paymentDate > new Date().toISOString().slice(0, 10)) {
+      return sendJson(response, 400, { error: "A paid transaction cannot be dated in the future." });
+    }
+    await database.updateOwnerPayment({
+      id: paymentEditMatch[1], organizationId: user.organizationId, label,
+      amount, date: paymentDate, type, status, reason, changedBy: user.id, auditId: randomUUID()
+    });
+    return sendJson(response, 200, { id: paymentEditMatch[1], label, amount, date: paymentDate, type, status });
+  }
+
+  const ownerPaymentReceiptMatch = pathname.match(/^\/api\/owner\/payments\/([a-z0-9-]+)\/receipt\.pdf$/i);
+  if (ownerPaymentReceiptMatch && method === "GET") {
+    const detail = await database.getPaymentDetail(ownerPaymentReceiptMatch[1], { organizationId: user.organizationId });
+    if (!detail) return sendJson(response, 404, { error: "Payment receipt not found." });
+    if (detail.payment.status.toLowerCase() !== "paid") return sendJson(response, 409, { error: "A receipt is available only for a completed payment." });
+    return sendPaymentReceipt(response, detail);
+  }
+  const ownerPaymentDetailMatch = pathname.match(/^\/api\/owner\/payments\/([a-z0-9-]+)$/i);
+  if (ownerPaymentDetailMatch && method === "GET") {
+    const detail = await database.getPaymentDetail(ownerPaymentDetailMatch[1], { organizationId: user.organizationId });
+    if (!detail) return sendJson(response, 404, { error: "Payment not found." });
+    return sendJson(response, 200, detail);
+  }
+
+  const residentStayMatch = pathname.match(/^\/api\/residents\/([a-z0-9-]+)$/i);
+  const endResidentStayMatch = pathname.match(/^\/api\/residents\/([a-z0-9-]+)\/end$/i);
+  if (residentStayMatch && method === "PATCH") {
+    const current = data.stays.find(stay => stay.id === residentStayMatch[1]);
+    if (!current) return sendJson(response, 404, { error: "Resident stay not found." });
+    if (current.status !== "active") return sendJson(response, 409, { error: "Historical stays cannot be edited." });
+    const body = await readBody(request);
+    const name = cleanText(body.name, 100);
+    const phone = cleanText(body.phone, 30);
+    const room = cleanText(body.room, 40);
+    const bed = cleanText(body.bed, 40);
+    const planId = cleanText(body.planId, 100);
+    const contractedPrice = Number(body.contractedPrice);
+    const startDate = cleanText(body.startDate, 10);
+    const nextDueDate = cleanText(body.nextDueDate, 10);
+    const property = getProperty(data, current.propertyId);
+    if (name.length < 2 || !room || !bed || !planId || !Number.isSafeInteger(contractedPrice) || contractedPrice < 0 ||
+        contractedPrice > 100000000 || !validDate(startDate) || !validDate(nextDueDate) ||
+        (phone && (phone.replace(/\D/g, "").length < 7 || phone.replace(/\D/g, "").length > 15))) {
+      return sendJson(response, 400, { error: "Enter a valid resident name, phone, room, bed, plan, price and dates." });
+    }
+    if (!property?.rates.some(rate => rate.id === planId)) return sendJson(response, 400, { error: "Choose a rate plan belonging to this property." });
+    await database.updateOwnerStay({
+      id: current.id, organizationId: user.organizationId, name, phone, room, bed,
+      planId, contractedPrice, startDate, nextDueDate
+    });
+    Object.assign(current, {
+      resident: { ...current.resident, name, phone }, room, bed, planId, contractedPrice, startDate, nextDueDate
+    });
+    return sendJson(response, 200, current);
+  }
+  if (endResidentStayMatch && method === "POST") {
+    await database.endOwnerStay(endResidentStayMatch[1], user.organizationId);
+    const stay = data.stays.find(item => item.id === endResidentStayMatch[1]);
+    if (stay) stay.status = "ended";
+    return sendJson(response, 200, { id: endResidentStayMatch[1], status: "ended" });
   }
 
   const paymentMatch = pathname.match(/^\/api\/stays\/([a-z0-9-]+)\/payments$/i);
@@ -731,6 +1074,29 @@ async function handleApi(request, response, url) {
     const reviewed = await database.reviewOwnerRegistration(ownerReviewMatch[1], user.id, body.decision, cleanText(body.note, 500));
     return sendJson(response, 200, { user: reviewed, decision: body.decision });
   }
+  const platformOwnerStatusMatch = pathname.match(/^\/api\/admin\/organizations\/([0-9a-f-]+)\/status$/i);
+  if (user.role === "admin" && method === "PATCH" && platformOwnerStatusMatch) {
+    const body = await readBody(request);
+    if (typeof body.active !== "boolean") return sendJson(response, 400, { error: "Choose whether the PG owner account should be active." });
+    if (body.note !== undefined && (typeof body.note !== "string" || body.note.length > 500)) return sendJson(response, 400, { error: "Activity note must be 500 characters or fewer." });
+    const result = await database.setPlatformOwnerActive(platformOwnerStatusMatch[1], user.id, body.active, cleanText(body.note, 500));
+    return sendJson(response, 200, result);
+  }
+  const platformPropertyStatusMatch = pathname.match(/^\/api\/admin\/properties\/([a-z0-9-]+)\/status$/i);
+  if (user.role === "admin" && method === "PATCH" && platformPropertyStatusMatch) {
+    const body = await readBody(request);
+    if (typeof body.active !== "boolean") return sendJson(response, 400, { error: "Choose whether the PG listing should be active." });
+    if (body.note !== undefined && (typeof body.note !== "string" || body.note.length > 500)) return sendJson(response, 400, { error: "Activity note must be 500 characters or fewer." });
+    const result = await database.setPlatformPropertyActive(platformPropertyStatusMatch[1], user.id, body.active, cleanText(body.note, 500));
+    return sendJson(response, 200, result);
+  }
+  const platformPropertyArchiveMatch = pathname.match(/^\/api\/admin\/properties\/([a-z0-9-]+)\/archive$/i);
+  if (user.role === "admin" && method === "POST" && platformPropertyArchiveMatch) {
+    const body = await readBody(request);
+    if (body.note !== undefined && (typeof body.note !== "string" || body.note.length > 500)) return sendJson(response, 400, { error: "Activity note must be 500 characters or fewer." });
+    const result = await database.archivePlatformProperty(platformPropertyArchiveMatch[1], user.id, cleanText(body.note, 500));
+    return sendJson(response, 200, result);
+  }
 
   if (user.role === "owner" && method === "GET" && pathname === "/api/owner/staff-management") {
     return sendJson(response, 200, await database.listOwnerStaff(user.organizationId));
@@ -738,14 +1104,14 @@ async function handleApi(request, response, url) {
 
   if (user.role === "owner" && method === "POST" && pathname === "/api/owner/staff-invitations") {
     if (user.status !== "active") return sendJson(response, 403, { error: "Owner approval is required before inviting staff." });
-    if (!localEmailPreviewEnabled) return sendJson(response, 503, { error: "Staff invitation email delivery is not configured." });
+    if (!localEmailPreviewEnabled) return sendJson(response, 503, { error: "Staff invitation email delivery is not configured; no invitation was created." });
     const body = await readBody(request);
     const property = getProperty(data, cleanText(body.propertyId, 100));
     if (!property) return sendJson(response, 404, { error: "Property not found." });
     if (typeof body.name !== "string" || body.name.length > 100) return sendJson(response, 400, { error: "Please enter your full name." });
     if (typeof body.email !== "string" || body.email.length > 254) return sendJson(response, 400, { error: "Please enter a valid email address." });
-    if (body.phone !== undefined && (typeof body.phone !== "string" || body.phone.length > 30)) {
-      return sendJson(response, 400, { error: "Enter a valid phone number or leave the field blank." });
+    if (typeof body.phone !== "string" || body.phone.length > 30) {
+      return sendJson(response, 400, { error: "Enter a valid phone number." });
     }
     if (typeof body.designation !== "string" || body.designation.length > 100) {
       return sendJson(response, 400, { error: "Enter a staff role or designation." });
@@ -756,7 +1122,7 @@ async function handleApi(request, response, url) {
     const designation = cleanText(body.designation, 100);
     if (name.length < 2) return sendJson(response, 400, { error: "Please enter your full name." });
     if (!validEmail(email)) return sendJson(response, 400, { error: "Please enter a valid email address." });
-    if (phone && !validPhone(phone)) return sendJson(response, 400, { error: "Enter a valid phone number or leave the field blank." });
+    if (!validPhone(phone)) return sendJson(response, 400, { error: "Enter a valid phone number." });
     if (designation.length < 2) return sendJson(response, 400, { error: "Enter a staff role or designation." });
     const invitationToken = randomBytes(32).toString("base64url");
     const expiresAt = new Date(Date.now() + 48 * 60 * 60 * 1000);
@@ -793,7 +1159,8 @@ async function handleApi(request, response, url) {
       property: property.name,
       status: "pending",
       expiresAt: expiresAt.toISOString(),
-      localEmailPreviewAvailable: true
+      localEmailPreviewAvailable: true,
+      deliveryStatus: "not_sent"
     });
   }
 
@@ -820,7 +1187,7 @@ async function handleApi(request, response, url) {
       });
     }
     if (action === "resend" && method === "POST") {
-      if (!localEmailPreviewEnabled) return sendJson(response, 503, { error: "Staff invitation email delivery is not configured." });
+      if (!localEmailPreviewEnabled) return sendJson(response, 503, { error: "Staff invitation email delivery is not configured; no resend was attempted." });
       const existing = await database.getOwnerStaffInvitation(invitationId, user.organizationId);
       if (!existing) return sendJson(response, 404, { error: "Invitation not found." });
       const invitationToken = randomBytes(32).toString("base64url");
@@ -845,7 +1212,8 @@ async function handleApi(request, response, url) {
         email: existing.email,
         status: "pending",
         expiresAt: expiresAt.toISOString(),
-        localEmailPreviewAvailable: true
+        localEmailPreviewAvailable: true,
+        deliveryStatus: "not_sent"
       });
     }
     if (action === "revoke" && method === "PATCH") {
@@ -856,6 +1224,26 @@ async function handleApi(request, response, url) {
   }
 
   const ownerStaffMatch = pathname.match(/^\/api\/owner\/staff\/([a-z0-9-]+)$/i);
+  if (method === "GET" && ownerStaffMatch) {
+    const member = await database.getOwnerStaffProfile(ownerStaffMatch[1], user.organizationId);
+    if (!member) return sendJson(response, 404, { error: "Staff member not found." });
+    const assigned = data.serviceRequests
+      .filter(ticket => ticket.assignedStaffId === member.id)
+      .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
+    const completed = assigned.filter(ticket => ["resolved", "closed"].includes(ticket.status)).length;
+    return sendJson(response, 200, {
+      staff: member,
+      workSummary: { open: assigned.length - completed, completed },
+      recentRequests: assigned.slice(0, 5).map(ticket => ({
+        id: ticket.id,
+        ticketNumber: ticket.ticketNumber,
+        subject: ticket.subject,
+        status: ticket.status,
+        propertyName: getProperty(data, ticket.propertyId)?.name || "Property",
+        updatedAt: ticket.updatedAt
+      }))
+    });
+  }
   if (user.role === "owner" && ["PATCH", "DELETE"].includes(method) && ownerStaffMatch) {
     if (method === "DELETE") {
       await database.deleteOwnerStaff(ownerStaffMatch[1], user.organizationId);
@@ -936,10 +1324,15 @@ async function handleApi(request, response, url) {
     return sendJson(response, 201, property);
   }
   const propertyMatch = pathname.match(/^\/api\/properties\/([a-z0-9-]+)$/i);
+  if (propertyMatch && method === "DELETE") {
+    await database.deleteEmptyOwnerProperty(propertyMatch[1], user.organizationId);
+    return sendJson(response, 200, { deleted: true });
+  }
   if (propertyMatch && ["GET", "PATCH"].includes(method)) {
     const property = getProperty(data, propertyMatch[1]);
     if (!property) return sendJson(response, 404, { error: "Property not found." });
     if (method === "GET") return sendJson(response, 200, property);
+    if (property.archived) return sendJson(response, 409, { error: "Archived PG listings are read-only and cannot be republished." });
     const body = await readBody(request);
     if (body.name !== undefined && (typeof body.name !== "string" || !body.name.trim() || body.name.trim().length > 100)) return sendJson(response, 400, { error: "Property name is required (maximum 100 characters)." });
     if (body.location !== undefined && (typeof body.location !== "string" || !body.location.trim() || body.location.trim().length > 160)) return sendJson(response, 400, { error: "Property location is required (maximum 160 characters)." });
@@ -947,13 +1340,20 @@ async function handleApi(request, response, url) {
     if (body.description !== undefined && (typeof body.description !== "string" || body.description.trim().length > 1000)) return sendJson(response, 400, { error: "Description must be at most 1,000 characters." });
     if (body.capacity !== undefined && (!Number.isInteger(body.capacity) || body.capacity < property.occupied || body.capacity > 10000)) return sendJson(response, 400, { error: `Capacity must be between current occupancy (${property.occupied}) and 10,000.` });
     if (body.published !== undefined && typeof body.published !== "boolean") return sendJson(response, 400, { error: "Published must be true or false." });
+    if (body.active !== undefined && typeof body.active !== "boolean") return sendJson(response, 400, { error: "Active must be true or false." });
     if (user.status === "pending_review" && body.published === true) return sendJson(response, 403, { error: "Your owner account must be approved before publishing a PG." });
+    if (body.published === true && property.active === false && body.active !== true) return sendJson(response, 409, { error: "Activate this property before publishing it." });
     if (body.published === true && !property.rates.some(rate => rate.enabled)) return sendJson(response, 409, { error: "Enable and save at least one rate before publishing this PG." });
     if (body.amenities !== undefined && (!Array.isArray(body.amenities) || body.amenities.length > 30 || body.amenities.some(item => typeof item !== "string" || !item.trim() || item.trim().length > 60))) return sendJson(response, 400, { error: "Provide up to 30 non-empty amenities (maximum 60 characters each)." });
     if (body.houseRules !== undefined && (!Array.isArray(body.houseRules) || body.houseRules.length > 30 || body.houseRules.some(item => typeof item !== "string" || !item.trim() || item.trim().length > 200))) return sendJson(response, 400, { error: "Provide up to 30 non-empty house rules (maximum 200 characters each)." });
     for (const key of ["name", "location", "city", "description"]) if (body[key] !== undefined) property[key] = body[key].trim();
     if (body.capacity !== undefined) property.capacity = body.capacity;
     if (body.published !== undefined) property.published = body.published;
+    if (body.active !== undefined) {
+      await database.setOwnerPropertyActive(property.id, user.organizationId, body.active);
+      property.active = body.active;
+      if (!body.active) property.published = false;
+    }
     if (body.amenities !== undefined) property.amenities = body.amenities.map(item => cleanText(item, 60));
     if (body.houseRules !== undefined) property.houseRules = body.houseRules.map(item => cleanText(item, 200));
     await saveBusiness();
@@ -965,6 +1365,7 @@ async function handleApi(request, response, url) {
     const property = getProperty(data, pricingMatch[1]);
     if (!property) return sendJson(response, 404, { error: "Property not found." });
     if (method === "GET") return sendJson(response, 200, { propertyId: property.id, rates: property.rates });
+    if (property.archived) return sendJson(response, 409, { error: "Archived PG listings are read-only." });
     const body = await readBody(request);
     const error = validateRatePlans(body.rates);
     if (error) return sendJson(response, 400, { error });
@@ -1039,7 +1440,7 @@ async function handleApi(request, response, url) {
     const normalize = value => value.toLowerCase().replace(/[^a-z0-9]/g, "");
     const query = normalize(cleanText(url.searchParams.get("q") || "", 100));
     const properties = data.properties
-      .filter(property => property.published && property.capacity > property.occupied)
+      .filter(property => property.ownerActive && !property.archived && property.active && property.published && property.capacity > property.occupied)
       .filter(property => !city || property.city.toLowerCase().includes(city))
       .filter(property => !query || normalize(`${property.name} ${property.city} ${property.location} ${property.amenities.join(" ")}`).includes(query))
       .map(property => publicProperty(property, data));
@@ -1049,7 +1450,7 @@ async function handleApi(request, response, url) {
   const publicPropertyMatch = pathname.match(/^\/api\/public\/properties\/([a-z0-9-]+)$/i);
   if (method === "GET" && publicPropertyMatch) {
     const property = getProperty(data, publicPropertyMatch[1]);
-    if (!property || !property.published || property.capacity <= property.occupied) return sendJson(response, 404, { error: "This PG is not available for public discovery." });
+    if (!property || !property.ownerActive || property.archived || !property.active || !property.published || property.capacity <= property.occupied) return sendJson(response, 404, { error: "This PG is not available for public discovery." });
     return sendJson(response, 200, publicProperty(property, data));
   }
 
@@ -1117,7 +1518,7 @@ async function handleApi(request, response, url) {
     const member = data.staff.find(item => item.id === staffId && item.active);
     if (!member) return sendJson(response, 403, { error: "Your staff profile is inactive or is not linked to this account." });
     const requests = data.serviceRequests
-      .filter(ticket => ticket.assignedStaffId === member.id && ticket.status !== "closed")
+      .filter(ticket => ticket.assignedStaffId === member.id && member.propertyIds.includes(ticket.propertyId))
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
       .map(ticket => serviceRequestView(ticket, data));
     return sendJson(response, 200, requests);
@@ -1175,6 +1576,69 @@ async function handleApi(request, response, url) {
   }
 
   const occupierServiceRequestMatch = pathname.match(/^\/api\/occupier\/service-requests\/([a-z0-9-]+)$/i);
+  if (method === "GET" && pathname === "/api/occupier/payments") {
+    return sendJson(response, 200, await database.listResidentPayments(user.id));
+  }
+  const occupierPaymentReceiptMatch = pathname.match(/^\/api\/occupier\/payments\/([a-z0-9-]+)\/receipt\.pdf$/i);
+  if (occupierPaymentReceiptMatch && method === "GET") {
+    const detail = await database.getPaymentDetail(occupierPaymentReceiptMatch[1], { residentUserId: user.id });
+    if (!detail) return sendJson(response, 404, { error: "Payment receipt not found." });
+    if (detail.payment.status.toLowerCase() !== "paid") return sendJson(response, 409, { error: "A receipt is available only for a completed payment." });
+    return sendPaymentReceipt(response, detail);
+  }
+  if (method === "POST" && pathname === "/api/occupier/payments") {
+    if (!localEmailPreviewEnabled || !isLoopbackRequest(request)) {
+      return sendJson(response, 503, { error: "No payment gateway is configured. Simulated payments are available only in local development." });
+    }
+    if (!data.stay || data.stay.status !== "active") {
+      return sendJson(response, 403, { error: "An active resident stay is required to make a rent payment." });
+    }
+    const body = await readBody(request);
+    const idempotencyKey = cleanText(body.idempotencyKey, 64);
+    const outcome = cleanText(body.outcome, 20);
+    if (!/^[a-zA-Z0-9._:-]{16,64}$/.test(idempotencyKey) ||
+        !["success", "failed", "pending", "cancelled"].includes(outcome)) {
+      return sendJson(response, 400, { error: "Choose a valid demo outcome and retry the request with its idempotency key." });
+    }
+    const result = await database.createDemoPayment({
+      id: randomUUID(),
+      residentUserId: user.id,
+      stayId: data.stay.id,
+      idempotencyKey,
+      outcome,
+      transactionReference: `DEMO-${randomUUID().replace(/-/g, "").slice(0, 20).toUpperCase()}`
+    });
+    return sendJson(response, result.created ? 201 : 200, result);
+  }
+  const occupierPaymentPayMatch = pathname.match(/^\/api\/occupier\/payments\/([a-z0-9-]+)\/pay$/i);
+  if (occupierPaymentPayMatch && method === "POST") {
+    if (!localEmailPreviewEnabled || !isLoopbackRequest(request)) {
+      return sendJson(response, 503, { error: "No payment gateway is configured. Simulated payments are available only in local development." });
+    }
+    if (!data.stay || data.stay.status !== "active") {
+      return sendJson(response, 403, { error: "An active resident stay is required to pay a pending payment." });
+    }
+    const body = await readBody(request);
+    const idempotencyKey = cleanText(body.idempotencyKey, 64);
+    if (!/^[a-zA-Z0-9._:-]{16,64}$/.test(idempotencyKey)) {
+      return sendJson(response, 400, { error: "Retry the payment with a valid idempotency key." });
+    }
+    const result = await database.settleResidentPayment({
+      paymentId: occupierPaymentPayMatch[1],
+      residentUserId: user.id,
+      idempotencyKey,
+      auditId: randomUUID()
+    });
+    return sendJson(response, 200, result);
+  }
+  const occupierPaymentCancelMatch = pathname.match(/^\/api\/occupier\/payments\/([a-z0-9-]+)\/cancel$/i);
+  if (occupierPaymentCancelMatch && method === "POST") {
+    await database.cancelDemoPayment({
+      paymentId: occupierPaymentCancelMatch[1],
+      residentUserId: user.id
+    });
+    return sendJson(response, 200, { id: occupierPaymentCancelMatch[1], status: "Cancelled" });
+  }
   if (method === "PATCH" && occupierServiceRequestMatch) {
     if (!data.stay) return sendJson(response, 403, { error: "Your stay must be approved before managing service requests." });
     const ticket = data.serviceRequests.find(item => item.id === occupierServiceRequestMatch[1] && item.stayId === data.stay.id);
@@ -1208,10 +1672,30 @@ async function handleApi(request, response, url) {
     const configuredPlan = property.rates.find(rate => rate.id === data.stay.planId);
     if (!configuredPlan) return sendJson(response, 500, { error: "The resident stay references a rate option that no longer exists." });
     const plan = { ...configuredPlan, price: data.stay.contractedPrice };
+    const billingPeriod = dateMonthKey(data.stay.nextDueDate);
+    const isInBillingPeriod = payment => payment.type === "rent" &&
+      (payment.billingPeriod === billingPeriod || (!payment.billingPeriod && dateMonthKey(payment.date) === billingPeriod));
+    const paidForPeriod = data.stay.paymentHistory.some(payment => isInBillingPeriod(payment) && payment.status.toLowerCase() === "paid");
+    const pendingForPeriod = data.stay.paymentHistory.some(payment => isInBillingPeriod(payment) && payment.status.toLowerCase() === "pending");
+    const currentPeriod = monthWindow().key;
+    const canPayPeriod = billingPeriod <= currentPeriod;
     return sendJson(response, 200, {
       ...data.stay,
       hasActiveStay: true,
       nextDueAmount: data.stay.contractedPrice,
+      billing: {
+        period: billingPeriod,
+        baseRent: data.stay.contractedPrice,
+        payableAmount: paidForPeriod ? 0 : data.stay.contractedPrice,
+        outstandingAmount: paidForPeriod || !canPayPeriod ? 0 : data.stay.contractedPrice,
+        previousOutstanding: null,
+        additionalChargesConfigured: false,
+        lateFeesConfigured: false,
+        discountsConfigured: false,
+        status: paidForPeriod ? "paid" : pendingForPeriod ? "pending" : "due",
+        canPay: configuredPlan.period === "month" && canPayPeriod && !paidForPeriod && !pendingForPeriod,
+        paymentMethod: "DEMO"
+      },
       property: { id: property.id, name: property.name, location: property.location, amenities: property.amenities, houseRules: property.houseRules },
       plan,
       notices: data.notices.filter(notice => notice.propertyId === property.id && notice.status === "published" && ["all-residents", "current-residents"].includes(notice.audience)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
@@ -1224,7 +1708,7 @@ async function handleApi(request, response, url) {
     const publicData = await database.loadBusiness();
     const property = getProperty(publicData, cleanText(body.propertyId, 100));
     if (!property) return sendJson(response, 404, { error: "PG not found." });
-    if (!property.published || property.capacity <= property.occupied) return sendJson(response, 409, { error: "This PG is not accepting public stay requests right now." });
+    if (!property.active || !property.published || property.capacity <= property.occupied) return sendJson(response, 409, { error: "This PG is not accepting public stay requests right now." });
     const rate = property.rates.find(item => item.id === body.rateId && item.enabled);
     if (!rate) return sendJson(response, 400, { error: "Choose an available stay and food option for this PG." });
     if (!validDate(body.moveIn)) return sendJson(response, 400, { error: "Enter a valid move-in date in YYYY-MM-DD format." });
@@ -1436,7 +1920,8 @@ function serveStatic(request, response, url) {
     }
     response.writeHead(200, {
       "Content-Type": MIME_TYPES[path.extname(filePath)] || "application/octet-stream",
-      "X-Content-Type-Options": "nosniff"
+      "X-Content-Type-Options": "nosniff",
+      "Referrer-Policy": "no-referrer"
     });
     response.end(contents);
   });

@@ -1,0 +1,411 @@
+const { test, expect } = require("./qa-test");
+const { randomUUID } = require("node:crypto");
+const path = require("node:path");
+require("dotenv").config({ path: path.join(__dirname, "..", ".env") });
+const mysql = require("mysql2/promise");
+const auth = require("../auth");
+
+const ownerPassword = "E2eOwner!23456";
+const ownerEmail = `e2e-management-${randomUUID()}@staywise.test`;
+const ownerId = randomUUID();
+const residentId = randomUUID();
+const residentProfileId = randomUUID();
+const organizationId = randomUUID();
+const foreignOrganizationId = randomUUID();
+const propertyId = randomUUID();
+const emptyPropertyId = randomUUID();
+const foreignPropertyId = randomUUID();
+const stayId = randomUUID();
+const paymentId = randomUUID();
+const expenseId = randomUUID();
+const rateId = "monthly-test-rate";
+let connection;
+let createdPaymentId;
+let createdExpenseId;
+
+function localDatabaseConfig() {
+  const host = String(process.env.DB_HOST || "").toLowerCase();
+  if (!["localhost", "127.0.0.1", "::1"].includes(host) || !process.env.DB_NAME) {
+    throw new Error("Playwright fixtures require a configured loopback MySQL database.");
+  }
+  return {
+    host,
+    port: Number(process.env.DB_PORT || 3306),
+    database: process.env.DB_NAME,
+    user: process.env.DB_USER,
+    password: process.env.DB_PASSWORD || "",
+    timezone: "Z",
+    dateStrings: true,
+    charset: "utf8mb4"
+  };
+}
+
+test.beforeAll(async () => {
+  connection = await mysql.createConnection(localDatabaseConfig());
+  await connection.beginTransaction();
+  try {
+    await connection.execute("INSERT INTO organizations (id, name) VALUES (?, ?)", [organizationId, "E2E Management Org"]);
+    await connection.execute("INSERT INTO organizations (id, name) VALUES (?, ?)", [foreignOrganizationId, "E2E Foreign Org"]);
+    await connection.execute(
+      `INSERT INTO users (id, full_name, email, email_normalized, phone, password_hash, role, status, organization_id, created_at, updated_at)
+       VALUES (?, 'E2E Management Owner', ?, ?, '', ?, 'owner', 'active', ?, CURRENT_TIMESTAMP(3), CURRENT_TIMESTAMP(3))`,
+      [ownerId, ownerEmail, auth.normalizeEmail(ownerEmail), await auth.hashPassword(ownerPassword), organizationId]
+    );
+    await connection.execute(
+      `INSERT INTO properties (id, organization_id, slug, name, location, city, capacity)
+       VALUES (?, ?, ?, 'E2E Managed Property', 'Test address', 'Test City', 10)`,
+      [propertyId, organizationId, `management-${propertyId}`]
+    );
+    await connection.execute(
+      `INSERT INTO properties (id, organization_id, slug, name, location, city, capacity)
+       VALUES (?, ?, ?, 'E2E Empty Property', 'Unused address', 'Test City', 10)`,
+      [emptyPropertyId, organizationId, `empty-${emptyPropertyId}`]
+    );
+    await connection.execute(
+      `INSERT INTO properties (id, organization_id, slug, name, location, city, capacity)
+       VALUES (?, ?, ?, 'E2E Foreign Property', 'Foreign address', 'Test City', 10)`,
+      [foreignPropertyId, foreignOrganizationId, `foreign-${foreignPropertyId}`]
+    );
+    await connection.execute(
+      `INSERT INTO pricing_options
+       (property_id, rate_id, label, period, food_included, enabled, price, deposit, minimum_stay, food_details)
+       VALUES (?, ?, 'Monthly stay', 'month', FALSE, TRUE, 15000, 0, 1, '')`,
+      [propertyId, rateId]
+    );
+    await connection.execute(
+      `INSERT INTO users (id, full_name, email, email_normalized, phone, password_hash, role, status, created_at, updated_at)
+       VALUES (?, 'E2E Resident', ?, ?, '5551234567', ?, 'resident', 'active', CURRENT_TIMESTAMP(3), CURRENT_TIMESTAMP(3))`,
+      [residentId, `resident-${residentId}@staywise.test`, `resident-${residentId}@staywise.test`, await auth.hashPassword(ownerPassword)]
+    );
+    await connection.execute(
+      "INSERT INTO residents (id, full_name, phone, user_id) VALUES (?, 'E2E Resident', '5551234567', ?)",
+      [residentProfileId, residentId]
+    );
+    await connection.execute(
+      `INSERT INTO stays (id, resident_id, property_id, room, bed, status, plan_id, contracted_price, start_date, next_due_date)
+       VALUES (?, ?, ?, 'A1', '1', 'active', ?, 15000, CURRENT_DATE, DATE_ADD(CURRENT_DATE, INTERVAL 1 MONTH))`,
+      [stayId, residentProfileId, propertyId, rateId]
+    );
+    await connection.execute(
+      `INSERT INTO stay_payment_history (id, stay_id, label, payment_date, amount, status, payment_type)
+       VALUES (?, ?, 'Initial rent', CURRENT_DATE, 15000, 'Pending', 'rent')`,
+      [paymentId, stayId]
+    );
+    await connection.execute(
+      `INSERT INTO property_expenses (id, organization_id, property_id, category, description, amount, expense_date)
+       VALUES (?, ?, ?, 'Utilities', 'Initial utility bill', 5000, CURRENT_DATE)`,
+      [expenseId, organizationId, propertyId]
+    );
+    await connection.commit();
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  }
+});
+
+test.afterAll(async () => {
+  if (!connection) return;
+  try {
+    await connection.beginTransaction();
+    try {
+      await connection.execute("DELETE FROM auth_sessions WHERE user_id = ?", [ownerId]);
+      await connection.execute("DELETE FROM property_expenses WHERE id = ?", [expenseId]);
+      if (createdExpenseId) await connection.execute("DELETE FROM property_expenses WHERE id = ?", [createdExpenseId]);
+      await connection.execute("DELETE FROM stay_payment_history WHERE id = ?", [paymentId]);
+      if (createdPaymentId) await connection.execute("DELETE FROM stay_payment_history WHERE id = ?", [createdPaymentId]);
+      await connection.execute("DELETE FROM stays WHERE id = ?", [stayId]);
+      await connection.execute("DELETE FROM residents WHERE id = ?", [residentProfileId]);
+      await connection.execute("DELETE FROM pricing_options WHERE property_id = ?", [propertyId]);
+      await connection.execute("DELETE FROM properties WHERE id IN (?, ?, ?)", [propertyId, emptyPropertyId, foreignPropertyId]);
+      await connection.execute("DELETE FROM users WHERE id IN (?, ?)", [ownerId, residentId]);
+      await connection.execute("DELETE FROM organizations WHERE id IN (?, ?)", [organizationId, foreignOrganizationId]);
+      await connection.commit();
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    }
+  } finally {
+    await connection.end();
+  }
+});
+
+test("owner can correct records, manage stays and safely manage properties", async ({ page }, testInfo) => {
+  const pageErrors = [];
+  page.on("pageerror", error => pageErrors.push(error.message));
+  const acceptConfirmation = async () => {
+    await expect(page.locator("#confirmDialog")).toBeVisible();
+    await page.locator("#confirmDialogAccept").click();
+  };
+  await page.goto("/");
+  await page.locator("#authForm").getByLabel("Email address").fill(ownerEmail);
+  const loginPassword = page.locator('#authForm input[name="password"]');
+  const passwordToggle = page.locator('#authForm [data-toggle-password="password"]');
+  await expect(loginPassword).toHaveAttribute("type", "password");
+  await expect(passwordToggle).toHaveAttribute("aria-label", "Show password");
+  await expect(passwordToggle).toHaveText("");
+  const passwordControlBounds = await page.locator("#authForm .password-control").evaluate(control => {
+    const input = control.querySelector("input").getBoundingClientRect();
+    const toggle = control.querySelector("[data-toggle-password]").getBoundingClientRect();
+    return { inputRight: input.right, inputTop: input.top, inputBottom: input.bottom, toggleRight: toggle.right, toggleTop: toggle.top, toggleBottom: toggle.bottom };
+  });
+  expect(passwordControlBounds.toggleRight).toBeLessThanOrEqual(passwordControlBounds.inputRight);
+  expect(passwordControlBounds.toggleTop).toBeGreaterThanOrEqual(passwordControlBounds.inputTop);
+  expect(passwordControlBounds.toggleBottom).toBeLessThanOrEqual(passwordControlBounds.inputBottom);
+  await passwordToggle.click();
+  await expect(loginPassword).toHaveAttribute("type", "text");
+  await expect(passwordToggle).toHaveAttribute("aria-label", "Hide password");
+  await passwordToggle.click();
+  await expect(loginPassword).toHaveAttribute("type", "password");
+  await loginPassword.fill(ownerPassword);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.locator("#app")).toBeVisible();
+  await expect(page.locator("#dashboardInsights")).toContainText("Financial snapshot");
+  for (const [width, height] of [[1440, 900], [1280, 800], [1024, 768], [768, 1024], [390, 844], [360, 800]]) {
+    await page.setViewportSize({ width, height });
+    if (width <= 840) {
+      await expect.poll(() => page.locator("#sidebar").evaluate(sidebar => sidebar.getBoundingClientRect().right)).toBeLessThanOrEqual(0);
+    }
+    const dimensions = await page.evaluate(() => ({
+      viewport: window.innerWidth,
+      page: document.documentElement.scrollWidth,
+      scrollX: window.scrollX,
+      sidebarRight: Math.round(document.getElementById("sidebar").getBoundingClientRect().right),
+      sidebarOpen: document.getElementById("sidebar").classList.contains("open"),
+      overflow: [...document.querySelectorAll("body *")].map(element => {
+        const bounds = element.getBoundingClientRect();
+        return { tag: element.tagName, className: typeof element.className === "string" ? element.className : "", right: Math.round(bounds.right), width: Math.round(bounds.width) };
+      }).filter(element => element.width > 0 && element.right > window.innerWidth + 1).slice(0, 5)
+    }));
+    expect(dimensions.page, `Horizontal overflow at ${width}px: ${JSON.stringify(dimensions.overflow)}`).toBeLessThanOrEqual(width);
+    if (width <= 840) {
+      expect(dimensions.sidebarOpen).toBe(false);
+      expect(dimensions.sidebarRight, `Closed sidebar should be fully off-screen at ${width}px`).toBeLessThanOrEqual(0);
+    }
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.screenshot({ path: testInfo.outputPath("owner-dashboard-desktop.png"), fullPage: true, animations: "disabled" });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect.poll(() => page.locator("#sidebar").evaluate(sidebar => sidebar.getBoundingClientRect().right)).toBeLessThanOrEqual(0);
+  await page.screenshot({ path: testInfo.outputPath("owner-dashboard-mobile.png"), fullPage: true, animations: "disabled" });
+  await page.setViewportSize({ width: 768, height: 1024 });
+  const menuButton = page.locator("#menuButton");
+  await expect(menuButton).toBeVisible();
+  await expect(page.locator(".mobile-bottom-nav")).toBeVisible();
+  await menuButton.click();
+  await expect(menuButton).toHaveAttribute("aria-expanded", "true");
+  await expect(page.locator(".sidebar .nav-link[data-page='Overview']")).toBeFocused();
+  await expect(page.locator("#sidebar")).toHaveAttribute("aria-hidden", "false");
+  await page.keyboard.press("Escape");
+  await expect(menuButton).toHaveAttribute("aria-expanded", "false");
+  await expect(menuButton).toBeFocused();
+  expect(await menuButton.evaluate(button => getComputedStyle(button).outlineStyle)).not.toBe("none");
+  expect(await page.locator("#sidebar").evaluate(sidebar => sidebar.inert)).toBe(true);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  expect(await page.locator("#sidebar").evaluate(sidebar => sidebar.inert)).toBe(false);
+  const [currentMonthRow] = await connection.execute("SELECT DATE_FORMAT(CURRENT_DATE, '%Y-%m') AS period");
+  const [dueMonthRow] = await connection.execute("SELECT DATE_FORMAT(next_due_date, '%Y-%m') AS period FROM stays WHERE id = ?", [stayId]);
+  const currentDashboardResponse = await page.evaluate(async ({ month, propertyId }) => {
+    const response = await fetch(`/api/dashboard?month=${month}&year=${month.slice(0, 4)}&propertyId=${encodeURIComponent(propertyId)}`);
+    return { status: response.status, dashboard: await response.json() };
+  }, { month: currentMonthRow[0].period, propertyId });
+  expect(currentDashboardResponse.status).toBe(200);
+  expect(currentDashboardResponse.dashboard.summary).toMatchObject({
+    totalProperties: 1,
+    totalBeds: 10,
+    occupiedBeds: 1,
+    activeTenants: 1,
+    expenses: 5000
+  });
+  expect(currentDashboardResponse.dashboard.analytics.monthly.find(period => period.key === currentMonthRow[0].period).expenses).toBe(5000);
+  const dueDashboard = await page.evaluate(async ({ month, propertyId }) => {
+    const response = await fetch(`/api/dashboard?month=${month}&year=${month.slice(0, 4)}&propertyId=${encodeURIComponent(propertyId)}`);
+    return { status: response.status, dashboard: await response.json() };
+  }, { month: dueMonthRow[0].period, propertyId });
+  expect(dueDashboard.status).toBe(200);
+  expect(dueDashboard.dashboard.summary.outstandingRent).toBe(15000);
+  const foreignDashboardStatus = await page.evaluate(async property => {
+    const response = await fetch(`/api/dashboard?propertyId=${encodeURIComponent(property)}`);
+    return response.status;
+  }, foreignPropertyId);
+  expect(foreignDashboardStatus).toBe(404);
+  const invalidDashboardStatus = await page.evaluate(async () => {
+    const response = await fetch("/api/dashboard?month=2025-13&year=2025");
+    return response.status;
+  });
+  expect(invalidDashboardStatus).toBe(400);
+  await page.locator('.nav-link[data-page="Analytics"]').click();
+  await expect(page.locator("#analyticsOutstandingChart")).toBeVisible();
+  await page.locator("#analyticsProperty").selectOption(propertyId);
+  await expect.poll(() => page.evaluate(() => new URLSearchParams(window.location.search).get("propertyId"))).toBe(propertyId);
+  await expect(page.locator("#analyticsOutstandingChart")).toBeVisible();
+  await page.locator('.nav-link[data-page="Overview"]').click();
+  await expect(page.locator("#dashboardProperty")).toHaveValue(propertyId);
+  const foreignDelete = await page.evaluate(async property => {
+    const response = await fetch(`/api/properties/${encodeURIComponent(property)}`, {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json", "X-CSRF-Token": state.csrfToken },
+      body: "{}"
+    });
+    return response.status;
+  }, foreignPropertyId);
+  expect(foreignDelete).toBe(404);
+  const [foreignPreserved] = await connection.execute("SELECT id FROM properties WHERE id = ?", [foreignPropertyId]);
+  expect(foreignPreserved).toHaveLength(1);
+
+  await page.locator('.nav-link[data-page="Residents"]').click();
+  const blockedDeactivation = await page.evaluate(async property => {
+    const response = await fetch(`/api/properties/${encodeURIComponent(property)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", "X-CSRF-Token": state.csrfToken },
+      body: JSON.stringify({ active: false })
+    });
+    return response.status;
+  }, propertyId);
+  expect(blockedDeactivation).toBe(409);
+  await page.locator(`[data-stay-edit="${stayId}"]`).click();
+  const stayForm = page.locator("#residentStayEditForm");
+  await stayForm.getByLabel("Resident name").fill("Updated E2E Resident");
+  await stayForm.getByLabel("Room").fill("B2");
+  await stayForm.getByLabel("Bed").fill("2");
+  await stayForm.getByLabel("Contracted amount").fill("16000");
+  await stayForm.getByRole("button", { name: "Save changes" }).click();
+  await expect(page.locator("#residentStayEditDialog")).toBeHidden();
+  const [updatedStay] = await connection.execute(
+    "SELECT room, bed, contracted_price FROM stays WHERE id = ?",
+    [stayId]
+  );
+  expect(updatedStay[0]).toMatchObject({ room: "B2", bed: "2", contracted_price: 16000 });
+  const [updatedResident] = await connection.execute("SELECT full_name FROM residents WHERE id = ?", [residentProfileId]);
+  expect(updatedResident[0].full_name).toBe("Updated E2E Resident");
+
+  await page.locator('.nav-link[data-page="Payments"]').click();
+  const paymentCreateForm = page.locator("#recordPaymentForm");
+  await paymentCreateForm.getByLabel("Resident stay").selectOption(stayId);
+  await paymentCreateForm.getByLabel("Amount").fill("700");
+  await paymentCreateForm.getByLabel("Reference / note").fill("New test payment");
+  await paymentCreateForm.getByRole("button", { name: "Save payment" }).click();
+  await expect(page.locator("#moduleContent")).toContainText("New test payment");
+  const [createdPayments] = await connection.execute(
+    "SELECT id FROM stay_payment_history WHERE stay_id = ? AND label = 'New test payment'",
+    [stayId]
+  );
+  expect(createdPayments).toHaveLength(1);
+  createdPaymentId = createdPayments[0].id;
+
+  const expenseCreateForm = page.locator("#recordExpenseForm");
+  await expenseCreateForm.getByLabel("Property").selectOption(propertyId);
+  await expenseCreateForm.getByLabel("Category").fill("Repairs");
+  await expenseCreateForm.getByLabel("Description").fill("New test expense");
+  await expenseCreateForm.getByLabel("Amount").fill("900");
+  await expenseCreateForm.getByRole("button", { name: "Save expense" }).click();
+  await expect(page.locator("#moduleContent")).toContainText("New test expense");
+  const [createdExpenses] = await connection.execute(
+    "SELECT id FROM property_expenses WHERE organization_id = ? AND description = 'New test expense'",
+    [organizationId]
+  );
+  expect(createdExpenses).toHaveLength(1);
+  createdExpenseId = createdExpenses[0].id;
+
+  await page.locator(`[data-payment-edit="${paymentId}"]`).click();
+  const paymentForm = page.locator("#paymentEditForm");
+  await paymentForm.getByLabel("Reference / note").fill("Corrected receipt");
+  await paymentForm.getByLabel("Amount").fill("16000");
+  await paymentForm.getByLabel("Status").selectOption("Paid");
+  await paymentForm.getByLabel("Correction reason").fill("Correcting the recorded amount using the signed receipt.");
+  await paymentForm.getByRole("button", { name: "Save correction" }).click();
+  await expect(page.locator("#paymentEditDialog")).toBeHidden();
+  const [updatedPayment] = await connection.execute(
+    "SELECT label, amount, status FROM stay_payment_history WHERE id = ?",
+    [paymentId]
+  );
+  expect(updatedPayment[0]).toMatchObject({ label: "Corrected receipt", amount: 16000, status: "Paid" });
+  const [paymentAudit] = await connection.execute(
+    "SELECT reason, old_amount, new_amount FROM payment_audit_log WHERE payment_id = ?",
+    [paymentId]
+  );
+  expect(paymentAudit[0]).toMatchObject({
+    reason: "Correcting the recorded amount using the signed receipt.",
+    old_amount: 15000,
+    new_amount: 16000
+  });
+
+  await page.locator(`[data-expense-edit="${expenseId}"]`).click();
+  const expenseForm = page.locator("#expenseEditForm");
+  await expenseForm.getByLabel("Description").fill("Corrected utility bill");
+  await expenseForm.getByLabel("Amount").fill("6000");
+  await expenseForm.getByRole("button", { name: "Save correction" }).click();
+  await expect(page.locator("#expenseEditDialog")).toBeHidden();
+  const [updatedExpense] = await connection.execute(
+    "SELECT description, amount FROM property_expenses WHERE id = ?",
+    [expenseId]
+  );
+  expect(updatedExpense[0]).toMatchObject({ description: "Corrected utility bill", amount: 6000 });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect.poll(() => page.locator("#sidebar").evaluate(sidebar => sidebar.getBoundingClientRect().right)).toBeLessThanOrEqual(0);
+  const expenseTableMetrics = await page.locator(".expense-table").evaluate(table => ({
+    tableWidth: table.scrollWidth,
+    viewportWidth: table.parentElement.clientWidth,
+    tabIndex: table.parentElement.tabIndex
+  }));
+  expect(expenseTableMetrics.tableWidth).toBeGreaterThan(expenseTableMetrics.viewportWidth);
+  expect(expenseTableMetrics.tabIndex).toBe(0);
+  await page.setViewportSize({ width: 1280, height: 900 });
+
+  await page.locator('.nav-link[data-page="Residents"]').click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect.poll(() => page.locator("#sidebar").evaluate(sidebar => sidebar.getBoundingClientRect().right)).toBeLessThanOrEqual(0);
+  const residentTableMetrics = await page.locator(".resident-table").evaluate(table => ({
+    tableWidth: table.scrollWidth,
+    viewportWidth: table.parentElement.clientWidth,
+    tabIndex: table.parentElement.tabIndex
+  }));
+  expect(residentTableMetrics.tableWidth).toBeGreaterThan(residentTableMetrics.viewportWidth);
+  expect(residentTableMetrics.tabIndex).toBe(0);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.locator(`[data-stay-end="${stayId}"]`).click();
+  await expect(page.locator("#confirmDialog")).toBeVisible();
+  await page.locator("#confirmDialogCancel").click();
+  await expect(page.locator(`[data-stay-edit="${stayId}"]`)).toHaveCount(1);
+  await page.locator(`[data-stay-end="${stayId}"]`).click();
+  await acceptConfirmation();
+  await expect(page.locator(`[data-stay-edit="${stayId}"]`)).toHaveCount(0);
+  const [endedStay] = await connection.execute("SELECT status FROM stays WHERE id = ?", [stayId]);
+  expect(endedStay[0].status).toBe("ended");
+  const [retainedPayment] = await connection.execute("SELECT id FROM stay_payment_history WHERE id = ?", [paymentId]);
+  expect(retainedPayment).toHaveLength(1);
+
+  await page.locator('.nav-link[data-page="Properties"]').click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+  const propertySearch = page.locator("#propertySearch");
+  await propertySearch.fill("E2E Empty Property");
+  await expect(page.locator("#propertySearchCount")).toContainText("1 matching");
+  await expect(page.locator("[data-property-search]").filter({ hasText: "E2E Empty Property" })).toBeVisible();
+  await expect(page.locator("[data-property-search]").filter({ hasText: "E2E Managed Property" })).toBeHidden();
+  await expect.poll(() => page.evaluate(() => new URLSearchParams(location.search).get("propertySearch"))).toBe("E2E Empty Property");
+  await propertySearch.fill("property does not exist");
+  await expect(page.locator("#propertySearchEmpty")).toBeVisible();
+  await propertySearch.fill("");
+  const usedPropertyCard = page.locator("[data-property-search]").filter({ hasText: "E2E Managed Property" });
+  await usedPropertyCard.locator("[data-property-toggle]").click();
+  await acceptConfirmation();
+  await expect(usedPropertyCard.locator("[data-property-toggle]")).toHaveText("Activate");
+  const [deactivated] = await connection.execute("SELECT is_active, published FROM properties WHERE id = ?", [propertyId]);
+  expect(Boolean(deactivated[0].is_active)).toBe(false);
+  expect(Boolean(deactivated[0].published)).toBe(false);
+  const unavailableListing = await page.request.get(`/api/public/properties/management-${propertyId}`);
+  expect(unavailableListing.status()).toBe(404);
+  await usedPropertyCard.locator("[data-property-delete]").click();
+  await acceptConfirmation();
+  await expect(page.locator("#toast")).toContainText("linked business or historical records");
+  const [preservedProperty] = await connection.execute("SELECT id FROM properties WHERE id = ?", [propertyId]);
+  expect(preservedProperty).toHaveLength(1);
+
+  const emptyPropertyCard = page.locator("[data-property-search]").filter({ hasText: "E2E Empty Property" });
+  await emptyPropertyCard.locator("[data-property-delete]").click();
+  await acceptConfirmation();
+  await expect(page.locator(`[data-property-search*="E2E Empty Property"]`)).toHaveCount(0);
+  const [deletedProperty] = await connection.execute("SELECT id FROM properties WHERE id = ?", [emptyPropertyId]);
+  expect(deletedProperty).toHaveLength(0);
+  expect(pageErrors).toEqual([]);
+});

@@ -15,7 +15,7 @@
     <main class="auth-shell" id="authView"></main>
     <div class="app-shell hidden" id="app">
       <aside class="sidebar" id="sidebar">
-        <a class="brand" href="#" aria-label="Staywise home">
+        <a class="brand" href="/?page=Overview" aria-label="Staywise home">
           <span class="brand-mark"><span></span><span></span><span></span><span></span></span>
           <span class="brand-name">staywise<span class="brand-period">.</span></span>
         </a>
@@ -52,8 +52,11 @@
 
       <main class="main-content">
         <header class="topbar">
-          <button class="mobile-menu icon-button" id="menuButton" aria-label="Open menu"><span data-lucide="menu"></span></button>
-          <div class="breadcrumb"><span>Workspace</span><span class="crumb-slash">/</span><strong id="breadcrumbCurrent">Overview</strong></div>
+          <button class="mobile-menu icon-button" id="menuButton" type="button" aria-label="Open menu" aria-controls="sidebar" aria-expanded="false"><span data-lucide="menu"></span></button>
+          <div class="breadcrumb-navigation">
+            <button class="breadcrumb-back hidden" id="breadcrumbBack" type="button" aria-label="Go back"><span data-lucide="arrow-left"></span></button>
+            <div class="breadcrumb"><span>Workspace</span><span class="crumb-slash">/</span><strong id="breadcrumbCurrent">Overview</strong><span id="breadcrumbDetailSeparator" class="crumb-slash hidden">/</span><strong id="breadcrumbDetail" class="hidden"></strong></div>
+          </div>
           <div class="topbar-actions">
             <div class="date-picker"><span class="calendar-icon" data-lucide="calendar"></span><span></span><span class="chevron" data-lucide="chevron-down"></span></div>
             <button class="icon-button notification-button" aria-label="Notifications"><span data-lucide="bell"></span></button>
@@ -93,7 +96,7 @@
           </section>
           <section class="card lead-preview" id="leadPreview">
             <div class="card-heading"><div><h2>Recent enquiries <span class="inline-count" id="leadCount"></span></h2><p>Latest enquiry records for your properties.</p></div><button class="plain-link" data-page="Bookings & leads">Open lead inbox <span data-lucide="arrow-right"></span></button></div>
-            <div class="lead-table-wrap"><table class="lead-table"><thead><tr><th>PROSPECT</th><th>PROPERTY</th><th>SOURCE</th><th>STAY OPTION</th><th>MOVE-IN</th><th>STATUS</th><th></th></tr></thead><tbody id="leadRows"></tbody></table></div>
+            <div class="lead-table-wrap" role="region" aria-label="Recent enquiries" tabindex="0"><table class="lead-table"><thead><tr><th>PROSPECT</th><th>PROPERTY</th><th>SOURCE</th><th>STAY OPTION</th><th>MOVE-IN</th><th>STATUS</th><th></th></tr></thead><tbody id="leadRows"></tbody></table></div>
           </section>
           <footer class="page-footer"><span>Made for better stays <span class="footer-heart" data-lucide="heart"></span></span><span>Staywise · Your business, growing.</span></footer>
         </div>
@@ -153,9 +156,9 @@
       <form method="dialog" class="modal-close-form"><button class="modal-close" aria-label="Close dialog"><span data-lucide="close"></span></button></form>
       <p class="eyebrow">ACCOUNT SECURITY</p><h2>Change your password</h2><p class="modal-description">Use 12–128 characters. Other active sessions will be signed out.</p>
       <form id="changePasswordForm" class="lead-form">
-        <label>Current password<input name="currentPassword" type="password" required maxlength="128" autocomplete="current-password"></label>
-        <label>New password<input name="password" type="password" required minlength="12" maxlength="128" autocomplete="new-password"></label>
-        <label>Confirm new password<input name="confirmPassword" type="password" required minlength="12" maxlength="128" autocomplete="new-password"></label>
+        <label>Current password<span class="password-control"><input name="currentPassword" type="password" aria-label="Current password" required maxlength="128" autocomplete="current-password"><button class="password-visibility-toggle" type="button" data-toggle-password="currentPassword" aria-label="Show password"><span data-lucide="eye" aria-hidden="true"></span></button></span></label>
+        <label>New password<span class="password-control"><input name="password" type="password" aria-label="New password" required minlength="12" maxlength="128" autocomplete="new-password"><button class="password-visibility-toggle" type="button" data-toggle-password="password" aria-label="Show password"><span data-lucide="eye" aria-hidden="true"></span></button></span></label>
+        <label>Confirm new password<span class="password-control"><input name="confirmPassword" type="password" aria-label="Confirm new password" required minlength="12" maxlength="128" autocomplete="new-password"><button class="password-visibility-toggle" type="button" data-toggle-password="confirmPassword" aria-label="Show password"><span data-lucide="eye" aria-hidden="true"></span></button></span></label>
         <p id="changePasswordFeedback" class="auth-message hidden" role="alert"></p>
         <div class="form-actions"><button type="button" class="button button-secondary" id="cancelChangePassword">Cancel</button><button class="button button-primary" type="submit">Update password</button></div>
       </form>
@@ -172,6 +175,60 @@
         <p id="staffEditFeedback" class="auth-message hidden" role="alert"></p>
         <div class="form-actions"><button type="button" class="button button-secondary" id="cancelStaffEdit">Cancel</button><button class="button button-primary" type="submit">Save changes</button></div>
       </form>
+    </dialog>
+    <dialog class="modal account-modal staff-profile-dialog" id="staffProfileDialog">
+      <form method="dialog" class="modal-close-form"><button class="modal-close" aria-label="Close dialog"><span data-lucide="close"></span></button></form>
+      <p class="eyebrow">STAFF PROFILE</p><h2>Staff member details</h2><p class="modal-description">Account access, responsibilities and assigned work.</p>
+      <div id="staffProfileContent"></div>
+      <div class="form-actions"><button type="button" class="button button-secondary" id="closeStaffProfile">Close</button></div>
+    </dialog>
+    <dialog class="modal account-modal" id="residentStayEditDialog">
+      <form method="dialog" class="modal-close-form"><button class="modal-close" aria-label="Close dialog"><span data-lucide="close"></span></button></form>
+      <p class="eyebrow">RESIDENT MANAGEMENT</p><h2>Edit active stay</h2><p class="modal-description">Update resident contact details, room assignment and contracted stay dates. Payment history is unchanged.</p>
+      <form id="residentStayEditForm" class="lead-form">
+        <label>Resident name<input name="name" required minlength="2" maxlength="100"></label>
+        <label>Phone<input name="phone" type="tel" maxlength="30"></label>
+        <label>Room<input name="room" required maxlength="40"></label>
+        <label>Bed<input name="bed" required maxlength="40"></label>
+        <label>Rate plan<select name="planId" required></select></label>
+        <label>Contracted amount<input name="contractedPrice" type="number" min="0" max="100000000" required></label>
+        <label>Start date<input name="startDate" type="date" required></label>
+        <label>Next due date<input name="nextDueDate" type="date" required></label>
+        <p id="residentStayEditFeedback" class="auth-message hidden" role="alert"></p>
+        <div class="form-actions"><button type="button" class="button button-secondary" id="cancelResidentStayEdit">Cancel</button><button class="button button-primary" type="submit">Save changes</button></div>
+      </form>
+    </dialog>
+    <dialog class="modal account-modal" id="paymentEditDialog">
+      <form method="dialog" class="modal-close-form"><button class="modal-close" aria-label="Close dialog"><span data-lucide="close"></span></button></form>
+      <p class="eyebrow">FINANCE</p><h2>Correct payment record</h2><p class="modal-description">Owner-recorded entries require a correction reason, which is retained in the audit history. DEMO transactions are immutable.</p>
+      <form id="paymentEditForm" class="lead-form">
+        <label>Reference / note<input name="label" required maxlength="100"></label>
+        <label>Payment type<select name="type"><option value="rent">Rent</option><option value="deposit">Deposit</option><option value="other">Other</option></select></label>
+        <label>Amount<input name="amount" type="number" min="1" max="100000000" required></label>
+        <label>Payment date<input name="date" type="date" required></label>
+        <label>Status<select name="status"><option value="Paid">Paid</option><option value="Pending">Pending</option></select></label>
+        <label>Correction reason<textarea name="reason" required minlength="3" maxlength="500" placeholder="Explain why this record needs correction"></textarea></label>
+        <p id="paymentEditFeedback" class="auth-message hidden" role="alert"></p>
+        <div class="form-actions"><button type="button" class="button button-secondary" id="cancelPaymentEdit">Cancel</button><button class="button button-primary" type="submit">Save correction</button></div>
+      </form>
+    </dialog>
+    <dialog class="modal account-modal" id="expenseEditDialog">
+      <form method="dialog" class="modal-close-form"><button class="modal-close" aria-label="Close dialog"><span data-lucide="close"></span></button></form>
+      <p class="eyebrow">FINANCE</p><h2>Correct expense record</h2><p class="modal-description">This updates the existing expense history. Expense records cannot be deleted.</p>
+      <form id="expenseEditForm" class="lead-form">
+        <label>Property<select name="propertyId" required></select></label>
+        <label>Category<input name="category" required maxlength="60"></label>
+        <label>Description<input name="description" required maxlength="500"></label>
+        <label>Amount<input name="amount" type="number" min="1" max="100000000" required></label>
+        <label>Expense date<input name="date" type="date" required></label>
+        <p id="expenseEditFeedback" class="auth-message hidden" role="alert"></p>
+        <div class="form-actions"><button type="button" class="button button-secondary" id="cancelExpenseEdit">Cancel</button><button class="button button-primary" type="submit">Save correction</button></div>
+      </form>
+    </dialog>
+    <dialog class="modal account-modal confirmation-dialog" id="confirmDialog" aria-labelledby="confirmDialogTitle" aria-describedby="confirmDialogMessage">
+      <p class="eyebrow">CONFIRMATION</p><h2 id="confirmDialogTitle">Please confirm</h2>
+      <p class="modal-description" id="confirmDialogMessage"></p>
+      <div class="form-actions"><button type="button" class="button button-secondary" id="confirmDialogCancel">Cancel</button><button type="button" class="button button-danger" id="confirmDialogAccept">Confirm</button></div>
     </dialog>
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
     <script src="/lucide-icons.js" defer></script>

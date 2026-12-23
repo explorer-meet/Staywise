@@ -15,10 +15,11 @@ const state = {
   user: null,
   csrfToken: null,
   appEventsBound: false,
-  toastTimer: null
+  toastTimer: null,
+  routeDetail: null
 };
 
-const iconMap = { bed: "bed", wallet: "wallet", spark: "sparkles", door: "door" };
+const iconMap = { bed: "bed", wallet: "wallet", spark: "sparkles", door: "door", building: "building", users: "users", chart: "chart" };
 const pageDescriptions = {
   "Properties": ["Your properties", "Manage PG details, rates, visibility and available capacity."],
   "Residents": ["Residents", "Current and previous resident stays from your property records."],
@@ -27,7 +28,7 @@ const pageDescriptions = {
   "Operations": ["Service requests", "Review resident requests, set priority and assign staff."],
   "Growth centre": ["Your growth centre", "Track published listings, available beds and enquiry activity."],
   "Analytics": ["Business insights", "Explore occupancy, payments, expenses and enquiry trends."],
-  "Platform admin": ["Platform administration", "Review PG owner registrations."],
+  "Platform admin": ["PG platform control center", "Manage PG owners, listings and platform activity."],
   "Rates & notices": ["Property setup", "Set day-wise and monthly prices and publish resident notices."],
   "Find a PG": ["Find a place to feel at home", "Compare published PGs, meal options and prices."],
   "Staff workspace": ["Staff work queue", "See requests assigned to you and record work updates."],
@@ -75,13 +76,14 @@ function showAuthScreen(mode = "login", role = "resident", message = "", feedbac
       ${message ? `<p class="auth-message auth-message-${escapeHtml(feedbackType)}" role="alert">${escapeHtml(message)}</p>` : ""}
       ${mode === "register" ? `<div class="auth-role-switch">${roleOptions.map(([value, label]) => `<button type="button" class="${role === value ? "selected" : ""}" data-auth-role="${value}">${label}</button>`).join("")}</div>` : ""}
       <form id="authForm" class="auth-form">
-        ${mode === "register" ? `<label>Full name<input name="fullName" required maxlength="100" autocomplete="name" placeholder="Your name"></label><label>Email address<input name="email" type="email" required maxlength="254" autocomplete="email" placeholder="you@example.com"></label><label>Phone number<input name="phone" type="tel" required maxlength="30" autocomplete="tel" placeholder="+91 phone number"></label>${role === "owner" ? `<label>Business or organization name<input name="organizationName" required maxlength="150" placeholder="e.g. Cedar Living"></label>` : ""}<label>Password<input name="password" type="password" required minlength="12" maxlength="128" autocomplete="new-password" placeholder="At least 12 characters"></label>` : `<label>Email address<input name="email" type="email" required maxlength="254" autocomplete="email" placeholder="you@example.com" value="${escapeHtml(emailPrefill)}"></label><label>Password<input name="password" type="password" required maxlength="128" autocomplete="current-password" placeholder="Your password"></label><div class="auth-login-links"><button type="button" data-auth-mode="forgot-password">Forgot password?</button></div>`}
+        ${mode === "register" ? `<label>Full name<input name="fullName" required maxlength="100" autocomplete="name" placeholder="Your name"></label><label>Email address<input name="email" type="email" required maxlength="254" autocomplete="email" placeholder="you@example.com"></label><label>Phone number<input name="phone" type="tel" required maxlength="30" autocomplete="tel" placeholder="+91 phone number"></label>${role === "owner" ? `<label>Business or organization name<input name="organizationName" required maxlength="150" placeholder="e.g. Cedar Living"></label>` : ""}<label>Password<span class="password-control"><input name="password" type="password" aria-label="Password" required minlength="12" maxlength="128" autocomplete="new-password" placeholder="At least 12 characters"><button class="password-visibility-toggle" type="button" data-toggle-password="password" aria-label="Show password">${iconMarkup("eye", 18)}</button></span></label>` : `<label>Email address<input name="email" type="email" required maxlength="254" autocomplete="email" placeholder="you@example.com" value="${escapeHtml(emailPrefill)}"></label><label>Password<span class="password-control"><input name="password" type="password" aria-label="Password" required maxlength="128" autocomplete="current-password" placeholder="Your password"><button class="password-visibility-toggle" type="button" data-toggle-password="password" aria-label="Show password">${iconMarkup("eye", 18)}</button></span></label><div class="auth-login-links"><button type="button" data-auth-mode="forgot-password">Forgot password?</button></div>`}
         <button class="button button-primary auth-submit" type="submit">${mode === "login" ? "Sign in" : "Create account"} ${iconMarkup("arrow-right", 15)}</button>
       </form>
       <p class="auth-switch">${mode === "login" ? `New here? <button type="button" data-auth-mode="register">Create an account</button>` : `Already registered? <button type="button" data-auth-mode="login">Sign in</button>`}</p>
     </section>
     <p class="auth-footnote">Staywise · A better way to manage shared living</p>`;
 
+  bindPasswordToggles(authView);
   authView.querySelectorAll("[data-auth-mode]").forEach(button => button.addEventListener("click", () => {
     if (button.dataset.authMode === "forgot-password") {
       const url = new URL(window.location.href);
@@ -128,6 +130,7 @@ function showForgotPasswordScreen(emailPrefill = "") {
       <p class="auth-switch"><button type="button" id="returnToSignIn">Back to sign in</button></p>
     </section>
     <p class="auth-footnote">Staywise · A better way to manage shared living</p>`;
+  bindPasswordToggles(authView);
   authView.querySelector("#returnToSignIn").addEventListener("click", () => {
     const url = new URL(window.location.href);
     url.searchParams.delete("auth");
@@ -200,14 +203,15 @@ async function showPasswordResetScreen(token) {
       <p class="eyebrow">ACCOUNT RECOVERY</p><h1>Choose a new password</h1>
       <p class="auth-intro">Use 12–128 characters. Changing your password will sign out other active sessions.</p>
       <form id="passwordResetForm" class="auth-form" novalidate>
-        <label>New password<input name="password" type="password" required minlength="12" maxlength="128" autocomplete="new-password" aria-describedby="resetPasswordError"><small id="resetPasswordError" class="field-error" aria-live="polite"></small></label>
-        <label>Confirm new password<input name="confirmPassword" type="password" required minlength="12" maxlength="128" autocomplete="new-password" aria-describedby="resetConfirmError"><small id="resetConfirmError" class="field-error" aria-live="polite"></small></label>
+        <label>New password<span class="password-control"><input name="password" type="password" aria-label="New password" required minlength="12" maxlength="128" autocomplete="new-password" aria-describedby="resetPasswordError"><button class="password-visibility-toggle" type="button" data-toggle-password="password" aria-label="Show password">${iconMarkup("eye", 18)}</button></span><small id="resetPasswordError" class="field-error" aria-live="polite"></small></label>
+        <label>Confirm new password<span class="password-control"><input name="confirmPassword" type="password" aria-label="Confirm new password" required minlength="12" maxlength="128" autocomplete="new-password" aria-describedby="resetConfirmError"><button class="password-visibility-toggle" type="button" data-toggle-password="confirmPassword" aria-label="Show password">${iconMarkup("eye", 18)}</button></span><small id="resetConfirmError" class="field-error" aria-live="polite"></small></label>
         <p id="passwordResetFeedback" class="auth-message hidden" role="alert"></p>
         <button class="button button-primary auth-submit" type="submit">Save new password ${iconMarkup("arrow-right", 15)}</button>
       </form>
     </section>
     <p class="auth-footnote">Staywise · A better way to manage shared living</p>`;
   const form = authView.querySelector("#passwordResetForm");
+  bindPasswordToggles(form);
   const password = form.elements.password;
   const confirmation = form.elements.confirmPassword;
   const validate = () => {
@@ -215,8 +219,8 @@ async function showPasswordResetScreen(token) {
     const confirmationMessage = !confirmation.value ? "Please confirm your password." : password.value !== confirmation.value ? "Passwords do not match." : "";
     password.setAttribute("aria-invalid", passwordMessage ? "true" : "false");
     confirmation.setAttribute("aria-invalid", confirmationMessage ? "true" : "false");
-    form.querySelector("#resetPasswordError").textContent = passwordMessage;
-    form.querySelector("#resetConfirmError").textContent = confirmationMessage;
+    form.querySelector("#resetPasswordError").innerHTML = passwordMessage ? `${iconMarkup("alert", 13)} ${escapeHtml(passwordMessage)}` : "";
+    form.querySelector("#resetConfirmError").innerHTML = confirmationMessage ? `${iconMarkup("alert", 13)} ${escapeHtml(confirmationMessage)}` : "";
     return !passwordMessage && !confirmationMessage;
   };
   password.addEventListener("input", () => { if (password.getAttribute("aria-invalid") === "true") validate(); });
@@ -231,6 +235,8 @@ async function showPasswordResetScreen(token) {
         method: "POST",
         body: JSON.stringify({ password: password.value, confirmPassword: confirmation.value })
       });
+      state.user = null;
+      state.csrfToken = null;
       history.replaceState(null, "", "/");
       showAuthScreen("login", "resident", "Your password was reset. Sign in with your new password.", "success");
     } catch (error) {
@@ -244,11 +250,143 @@ async function showPasswordResetScreen(token) {
 
 function showToast(message, type = "info") {
   const toast = document.getElementById("toast");
-  toast.textContent = message;
+  const iconName = type === "success" ? "check-circle" : type === "error" ? "alert" : type === "warning" ? "alert" : "info";
+  toast.innerHTML = `<span class="toast-icon">${iconMarkup(iconName, 15)}</span><span>${escapeHtml(message)}</span>`;
   toast.dataset.state = type;
   toast.classList.add("show");
   clearTimeout(state.toastTimer);
   state.toastTimer = setTimeout(() => toast.classList.remove("show"), 2800);
+}
+
+function confirmAction(message, { title = "Please confirm", confirmLabel = "Confirm", destructive = false } = {}) {
+  const dialog = document.getElementById("confirmDialog");
+  const cancel = document.getElementById("confirmDialogCancel");
+  const accept = document.getElementById("confirmDialogAccept");
+  dialog.returnValue = "";
+  document.getElementById("confirmDialogTitle").textContent = title;
+  document.getElementById("confirmDialogMessage").textContent = message;
+  accept.textContent = confirmLabel;
+  accept.className = `button ${destructive ? "button-danger" : "button-primary"}`;
+  return new Promise(resolve => {
+    const acceptAction = () => dialog.close("confirm");
+    const cancelAction = () => dialog.close("cancel");
+    const finish = () => {
+      accept.removeEventListener("click", acceptAction);
+      cancel.removeEventListener("click", cancelAction);
+      resolve(dialog.returnValue === "confirm");
+    };
+    dialog.addEventListener("close", finish, { once: true });
+    accept.addEventListener("click", acceptAction, { once: true });
+    cancel.addEventListener("click", cancelAction, { once: true });
+    dialog.showModal();
+  });
+}
+
+function bindPasswordToggles(root) {
+  root.querySelectorAll("[data-toggle-password]").forEach(toggle => toggle.addEventListener("click", () => {
+    const form = toggle.closest("form");
+    const input = form?.elements[toggle.dataset.togglePassword];
+    if (!input) return;
+    const visible = input.type === "password";
+    input.type = visible ? "text" : "password";
+    toggle.innerHTML = iconMarkup(visible ? "eye-off" : "eye", 18);
+    toggle.setAttribute("aria-label", visible ? "Hide password" : "Show password");
+  }));
+}
+
+function beginFormSubmit(form, loadingLabel = "Saving…") {
+  if (form.dataset.submitting === "true") return null;
+  const button = form.querySelector('button[type="submit"]');
+  const previous = button ? { html: button.innerHTML, disabled: button.disabled } : null;
+  form.dataset.submitting = "true";
+  form.setAttribute("aria-busy", "true");
+  if (button) {
+    button.disabled = true;
+    button.textContent = loadingLabel;
+  }
+  return () => {
+    delete form.dataset.submitting;
+    form.removeAttribute("aria-busy");
+    if (button?.isConnected && previous) {
+      button.disabled = previous.disabled;
+      button.innerHTML = previous.html;
+    }
+  };
+}
+
+function bindListingControls({
+  container,
+  rowSelector,
+  searchSelector,
+  searchParam,
+  pageParam,
+  paginationSelector,
+  countSelector,
+  emptySelector,
+  filters = [],
+  pageSize = 10
+}) {
+  const rows = [...container.querySelectorAll(rowSelector)];
+  const search = container.querySelector(searchSelector);
+  const pagination = container.querySelector(paginationSelector);
+  const count = container.querySelector(countSelector);
+  const empty = container.querySelector(emptySelector);
+  if (!rows.length || !search || !pagination) return;
+  const params = new URLSearchParams(window.location.search);
+  search.value = params.get(searchParam) || "";
+  filters.forEach(filter => {
+    const control = container.querySelector(filter.selector);
+    if (!control) return;
+    const allowed = [...control.options].map(option => option.value);
+    const selected = params.get(filter.param);
+    control.value = allowed.includes(selected) ? selected : filter.defaultValue;
+  });
+  let page = Math.max(1, Number.parseInt(params.get(pageParam) || "1", 10) || 1);
+  const syncUrl = () => {
+    const url = new URL(window.location.href);
+    const nextParams = url.searchParams;
+    const query = search.value.trim();
+    if (query) nextParams.set(searchParam, query);
+    else nextParams.delete(searchParam);
+    filters.forEach(filter => {
+      const value = container.querySelector(filter.selector)?.value || filter.defaultValue;
+      if (value !== filter.defaultValue) nextParams.set(filter.param, value);
+      else nextParams.delete(filter.param);
+    });
+    if (page > 1) nextParams.set(pageParam, String(page));
+    else nextParams.delete(pageParam);
+    history.replaceState({ page: state.page }, "", `${url.pathname}${nextParams.toString() ? `?${nextParams}` : ""}${url.hash}`);
+  };
+  const apply = resetPage => {
+    if (resetPage) page = 1;
+    const query = search.value.trim().toLowerCase();
+    const matching = rows.filter(row => {
+      if (query && !(row.dataset.listingSearch || "").toLowerCase().includes(query)) return false;
+      return filters.every(filter => {
+        const selected = container.querySelector(filter.selector)?.value || filter.defaultValue;
+        return selected === filter.defaultValue || row.dataset[filter.datasetKey] === selected;
+      });
+    });
+    const pageCount = Math.max(1, Math.ceil(matching.length / pageSize));
+    page = Math.min(page, pageCount);
+    rows.forEach(row => row.hidden = !matching.slice((page - 1) * pageSize, page * pageSize).includes(row));
+    if (count) count.textContent = `${matching.length} matching · ${rows.length} total`;
+    if (empty) empty.hidden = matching.length > 0;
+    pagination.innerHTML = matching.length > pageSize
+      ? `<span>Showing ${(page - 1) * pageSize + 1}–${Math.min(page * pageSize, matching.length)} of ${matching.length}</span><div><button class="button button-secondary" type="button" data-list-page="${page - 1}" ${page === 1 ? "disabled" : ""}>Previous</button><span>Page ${page} of ${pageCount}</span><button class="button button-secondary" type="button" data-list-page="${page + 1}" ${page === pageCount ? "disabled" : ""}>Next</button></div>`
+      : matching.length ? `<span>Showing ${matching.length} of ${rows.length}</span>` : "";
+    syncUrl();
+  };
+  search.addEventListener("input", () => apply(true));
+  filters.forEach(filter => container.querySelector(filter.selector)?.addEventListener("change", () => apply(true)));
+  pagination.addEventListener("click", event => {
+    const button = event.target.closest("[data-list-page]");
+    if (!button || button.disabled) return;
+    page = Number(button.dataset.listPage);
+    apply(false);
+  });
+  apply(false);
+  return { refresh: () => apply(false) };
 }
 
 async function showStaffActivationPage(invitationToken) {
@@ -286,11 +424,11 @@ async function showStaffActivationPage(invitationToken) {
         <div class="activation-account"><strong>${escapeHtml(invitation.name)}</strong><small>${escapeHtml(invitation.email)}</small></div>
         <form id="staffActivationForm" class="auth-form" novalidate>
           <label>New password
-            <span class="password-control"><input name="password" type="password" required minlength="8" maxlength="128" autocomplete="new-password" aria-describedby="staffPasswordHelp staffPasswordError"><button type="button" data-toggle-password="password" aria-label="Show password">Show</button></span>
-            <small id="staffPasswordHelp" class="field-help">Use at least 8 characters.</small><small id="staffPasswordError" class="field-error" aria-live="polite"></small>
+            <span class="password-control"><input name="password" type="password" aria-label="New password" required minlength="12" maxlength="128" autocomplete="new-password" aria-describedby="staffPasswordHelp staffPasswordError"><button class="password-visibility-toggle" type="button" data-toggle-password="password" aria-label="Show password">${iconMarkup("eye", 18)}</button></span>
+            <small id="staffPasswordHelp" class="field-help">Use 12–128 characters.</small><small id="staffPasswordError" class="field-error" aria-live="polite"></small>
           </label>
           <label>Confirm password
-            <span class="password-control"><input name="confirmPassword" type="password" required minlength="8" maxlength="128" autocomplete="new-password" aria-describedby="staffConfirmError"><button type="button" data-toggle-password="confirmPassword" aria-label="Show confirmation password">Show</button></span>
+            <span class="password-control"><input name="confirmPassword" type="password" aria-label="Confirm password" required minlength="12" maxlength="128" autocomplete="new-password" aria-describedby="staffConfirmError"><button class="password-visibility-toggle" type="button" data-toggle-password="confirmPassword" aria-label="Show password">${iconMarkup("eye", 18)}</button></span>
             <small id="staffConfirmError" class="field-error" aria-live="polite"></small>
           </label>
           <p id="staffActivationFeedback" class="auth-message hidden" role="alert"></p>
@@ -305,13 +443,13 @@ async function showStaffActivationPage(invitationToken) {
     const submitButton = form.querySelector('[type="submit"]');
     const setFieldError = (input, message, targetId) => {
       input.setAttribute("aria-invalid", message ? "true" : "false");
-      authView.querySelector(`#${targetId}`).textContent = message;
+      authView.querySelector(`#${targetId}`).innerHTML = message ? `${iconMarkup("alert", 13)} ${escapeHtml(message)}` : "";
     };
     const validatePassword = () => {
       const message = !passwordInput.value
         ? "Password is required."
-        : passwordInput.value.length < 8
-          ? "Password must contain at least 8 characters."
+        : passwordInput.value.length < 12
+          ? "Password must contain at least 12 characters."
           : "";
       setFieldError(passwordInput, message, "staffPasswordError");
       return !message;
@@ -325,12 +463,7 @@ async function showStaffActivationPage(invitationToken) {
       setFieldError(confirmInput, message, "staffConfirmError");
       return !message;
     };
-    form.querySelectorAll("[data-toggle-password]").forEach(toggle => toggle.addEventListener("click", () => {
-      const input = form.elements[toggle.dataset.togglePassword];
-      input.type = input.type === "password" ? "text" : "password";
-      toggle.textContent = input.type === "password" ? "Show" : "Hide";
-      toggle.setAttribute("aria-label", input.type === "password" ? "Show password" : "Hide password");
-    }));
+    bindPasswordToggles(form);
     passwordInput.addEventListener("input", () => {
       validatePassword();
       if (confirmInput.value) validateConfirmation();
@@ -404,7 +537,7 @@ function renderStats(stats) {
 function renderChart(values, labels, elementId = "collectionChart") {
   const chart = document.getElementById(elementId);
   if (!values.length || !values.some(value => value > 0)) {
-    chart.innerHTML = `<p class="empty-inline">Payment records will appear here after you record a collection.</p>`;
+    chart.innerHTML = `<p class="empty-inline">No recorded data is available for this period.</p>`;
     return;
   }
   const width = 620;
@@ -417,7 +550,7 @@ function renderChart(values, labels, elementId = "collectionChart") {
   const plotHeight = height - top - bottom;
   const maxValue = Math.max(...values);
   const points = values.map((value, index) => ({
-    x: left + (plotWidth * index) / (values.length - 1),
+    x: values.length === 1 ? left + plotWidth / 2 : left + (plotWidth * index) / (values.length - 1),
     y: top + plotHeight * (1 - value / maxValue)
   }));
   const pathData = points.map((point, index) => `${index ? "L" : "M"}${point.x},${point.y}`).join(" ");
@@ -427,8 +560,8 @@ function renderChart(values, labels, elementId = "collectionChart") {
     return `<line class="chart-grid-line" x1="${left}" y1="${y}" x2="${width - right}" y2="${y}"/>`;
   }).join("");
   const labelNodes = labels.map((label, index) => {
-    const x = left + (plotWidth * index) / (labels.length - 1);
-    return `<text class="chart-label" x="${x}" y="${height - 3}" text-anchor="middle">${label}</text>`;
+    const x = labels.length === 1 ? left + plotWidth / 2 : left + (plotWidth * index) / (labels.length - 1);
+    return `<text class="chart-label" x="${x}" y="${height - 3}" text-anchor="middle">${escapeHtml(label)}</text>`;
   }).join("");
   chart.innerHTML = `
     <svg class="chart-svg" viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" aria-hidden="true">
@@ -452,7 +585,7 @@ function renderProperties(properties) {
   document.getElementById("propertyList").innerHTML = properties.length ? properties.map(property => {
     const percentage = property.capacity ? Math.round((property.occupied / property.capacity) * 100) : 0;
     return `<div class="property-row">
-      <span class="property-photo"><span class="house-icon"></span></span>
+      <span class="property-photo"><span class="house-icon">${iconMarkup("building", 19)}</span></span>
       <span class="property-meta"><strong>${escapeHtml(property.name)}</strong><small>${escapeHtml(property.location)}</small></span>
       <span class="occupancy-copy"><strong>${percentage}% occupied</strong><small>${property.occupied} / ${property.capacity} beds</small><span class="mini-progress"><span style="width:${percentage}%"></span></span></span>
     </div>`;
@@ -494,24 +627,45 @@ async function renderLeadsInbox(moduleContent) {
   moduleContent.innerHTML = `
     <section class="setup-panel inbox-panel">
       <div class="setup-panel-heading"><div><h2>Enquiries &amp; stay requests</h2><p>Review move-in requests, selected rates and food preferences, then update the follow-up stage.</p></div><span class="setup-icon">${iconMarkup("arrow-up-right", 16)}</span></div>
-      ${leads.length ? `<div class="lead-table-wrap"><table class="lead-table inbox-table"><thead><tr><th>PROSPECT</th><th>PROPERTY</th><th>REQUESTED OPTION</th><th>MOVE-IN</th><th>STAY REQUEST</th><th>OWNER REVIEW</th><th>PIPELINE</th></tr></thead><tbody>${leads.map(lead => {
+      ${leads.length ? `<div class="listing-toolbar"><label>Search enquiries<input id="leadSearch" type="search" placeholder="Name, phone, property or source"></label><label>Property<select id="leadPropertyFilter"><option value="all">All properties</option>${state.properties.map(property => `<option value="${escapeHtml(property.id)}">${escapeHtml(property.name)}</option>`).join("")}</select></label><label>Pipeline status<select id="leadPipelineFilter"><option value="all">All statuses</option>${[...new Set(leads.map(lead => lead.status))].sort().map(status => `<option value="${escapeHtml(status)}">${escapeHtml(status)}</option>`).join("")}</select></label><span id="leadResultCount"></span></div><div class="lead-table-wrap" role="region" aria-label="Enquiry records" tabindex="0"><table class="lead-table inbox-table"><thead><tr><th>PROSPECT</th><th>PROPERTY</th><th>REQUESTED OPTION</th><th>MOVE-IN</th><th>STAY REQUEST</th><th>OWNER REVIEW</th><th>PIPELINE</th></tr></thead><tbody>${leads.map(lead => {
         const stay = stayRequests.find(item => item.id === lead.id);
         const option = stay ? `${stay.rateLabel} · ${stay.foodIncluded ? "With food" : "Without food"} · ${stay.stayLength} ${stay.billingPeriod === "day" ? "day(s)" : "month(s)"} · ${money(stay.pricePerPeriod)} / ${stay.billingPeriod} · est. ${money(stay.estimatedTotal)}` : lead.rateId ? rateLabel({ period: lead.rateId.startsWith("day-") ? "day" : "month", foodIncluded: lead.rateId.includes("with-food") }) : "Not specified";
         const moveIn = validDateForDisplay(lead.moveIn);
         const review = !stay ? "—" : stay.approvalStatus === "pending" ? `<div class="stay-review-controls"><input aria-label="Room" data-review-room="${escapeHtml(stay.id)}" maxlength="40" placeholder="Room"><input aria-label="Bed" data-review-bed="${escapeHtml(stay.id)}" maxlength="40" placeholder="Bed"><button class="button button-primary" type="button" data-stay-decision="approve" data-stay-id="${escapeHtml(stay.id)}">Approve</button><button class="button button-secondary" type="button" data-stay-decision="reject" data-stay-id="${escapeHtml(stay.id)}">Decline</button></div>` : `<span class="status-pill ${stay.approvalStatus === "approved" ? "booking" : "lost"}">${escapeHtml(stay.approvalStatus)}${stay.assignedRoom ? ` · ${escapeHtml(stay.assignedRoom)} ${escapeHtml(stay.assignedBed || "")}` : ""}</span>${stay.ownerNote ? `<small class="deposit-note">${escapeHtml(stay.ownerNote)}</small>` : ""}`;
-        return `<tr><td><span class="lead-person"><span class="lead-initials">${escapeHtml(lead.name.split(/\s+/).slice(0, 2).map(part => part[0]).join("").toUpperCase())}</span><span><strong>${escapeHtml(lead.name)}</strong><small>${escapeHtml(lead.phone)}</small></span></span></td><td>${escapeHtml(lead.property)}</td><td>${escapeHtml(option)}${stay ? `<small class="deposit-note">Deposit ${money(stay.deposit)}${stay.email ? ` · ${escapeHtml(stay.email)}` : ""}</small>` : ""}</td><td>${escapeHtml(moveIn)}</td><td>${stay ? `<span class="status-pill booking">Stay request</span>` : `<span class="source-pill">${escapeHtml(lead.source)}</span>`}</td><td>${review}</td><td><select class="lead-status-select" data-lead-id="${escapeHtml(lead.id)}" data-stay-request="${stayRequestIds.has(lead.id)}">${["New enquiry", "Follow-up", "Visit scheduled", "Booking", "Lost"].map(status => `<option ${status === lead.status ? "selected" : ""}>${status}</option>`).join("")}</select></td></tr>`;
+        return `<tr data-listing-search="${escapeHtml(`${lead.name} ${lead.phone} ${lead.property} ${lead.source} ${option}`)}" data-lead-property="${escapeHtml(lead.propertyId)}" data-lead-status="${escapeHtml(lead.status)}"><td><span class="lead-person"><span class="lead-initials">${escapeHtml(lead.name.split(/\s+/).slice(0, 2).map(part => part[0]).join("").toUpperCase())}</span><span><strong>${escapeHtml(lead.name)}</strong><small>${escapeHtml(lead.phone)}</small></span></span></td><td>${escapeHtml(lead.property)}</td><td>${escapeHtml(option)}${stay ? `<small class="deposit-note">Deposit ${money(stay.deposit)}${stay.email ? ` · ${escapeHtml(stay.email)}` : ""}</small>` : ""}</td><td>${escapeHtml(moveIn)}</td><td>${stay ? `<span class="status-pill booking">Stay request</span>` : `<span class="source-pill">${escapeHtml(lead.source)}</span>`}</td><td>${review}</td><td><select class="lead-status-select" data-lead-id="${escapeHtml(lead.id)}" data-stay-request="${stayRequestIds.has(lead.id)}">${["New enquiry", "Follow-up", "Visit scheduled", "Booking", "Lost"].map(status => `<option ${status === lead.status ? "selected" : ""}>${status}</option>`).join("")}</select></td></tr>`;
       }).join("")}</tbody></table></div>` : `<div class="empty-state">No enquiries yet. Your public PG page enquiries will appear here.</div>`}
+      ${leads.length ? `<div id="leadSearchEmpty" class="empty-state" hidden>No enquiries match these filters.</div><nav id="leadPagination" class="finance-pagination" aria-label="Enquiry pages"></nav>` : ""}
     </section>`;
+  const listing = leads.length ? bindListingControls({
+    container: moduleContent,
+    rowSelector: "tbody tr[data-listing-search]",
+    searchSelector: "#leadSearch",
+    searchParam: "leadSearch",
+    pageParam: "leadPage",
+    paginationSelector: "#leadPagination",
+    countSelector: "#leadResultCount",
+    emptySelector: "#leadSearchEmpty",
+    pageSize: 10,
+    filters: [
+      { selector: "#leadPropertyFilter", param: "leadProperty", datasetKey: "leadProperty", defaultValue: "all" },
+      { selector: "#leadPipelineFilter", param: "leadStatus", datasetKey: "leadStatus", defaultValue: "all" }
+    ]
+  }) : null;
   moduleContent.querySelectorAll(".lead-status-select").forEach(select => select.addEventListener("change", async () => {
+    select.disabled = true;
     const route = select.dataset.stayRequest === "true" ? `/api/stay-requests/${encodeURIComponent(select.dataset.leadId)}` : `/api/leads/${encodeURIComponent(select.dataset.leadId)}`;
     try {
       const updated = await api(route, { method: "PATCH", body: JSON.stringify({ status: select.value }) });
       const lead = state.leads.find(item => item.id === select.dataset.leadId);
       if (lead) lead.status = updated.status;
+      select.closest("tr").dataset.leadStatus = updated.status;
+      listing?.refresh();
       showToast("Enquiry status updated.");
     } catch (error) {
       showToast(error.message);
       await renderLeadsInbox(moduleContent);
+    } finally {
+      select.disabled = false;
     }
   }));
   moduleContent.querySelectorAll("[data-stay-decision]").forEach(button => button.addEventListener("click", async () => {
@@ -523,7 +677,10 @@ async function renderLeadsInbox(moduleContent) {
       showToast("Enter the assigned room and bed before approving.");
       return;
     }
-    if (decision === "reject" && !window.confirm("Decline this resident stay request?")) return;
+    if (decision === "reject" && !(await confirmAction("Decline this resident stay request? The request and its review history will be retained.", {
+      title: "Decline stay request", confirmLabel: "Decline request", destructive: true
+    }))) return;
+    button.disabled = true;
     try {
       await api(`/api/stay-requests/${encodeURIComponent(stayId)}/approval`, {
         method: "PATCH",
@@ -533,6 +690,7 @@ async function renderLeadsInbox(moduleContent) {
       await renderLeadsInbox(moduleContent);
     } catch (error) {
       showToast(error.message);
+      button.disabled = false;
     }
   }));
 }
@@ -550,11 +708,110 @@ function renderDashboard() {
   renderTasks(dashboard.tasks);
   renderProperties(dashboard.properties);
   renderActivity(dashboard.activity);
-  renderLeads(state.leads);
+  const propertyId = dashboard.filters?.propertyId || "";
+  renderLeads(propertyId ? state.leads.filter(lead => String(lead.propertyId) === propertyId) : state.leads);
   document.querySelector(".collection-total strong").textContent = money(dashboard.collectionTotal);
   document.querySelector(".collection-total .trend-pill").hidden = true;
-  document.querySelector(".collection-total small").textContent = "Recorded this month";
+  document.querySelector(".collection-total small").textContent = `Rent recorded in ${escapeHtml(dashboard.filters.month)}`;
   document.querySelector(".task-total").textContent = dashboard.tasks.length;
+  renderDashboardInsights(dashboard);
+}
+
+function renderDashboardInsights(dashboard) {
+  const content = document.getElementById("pageContent");
+  content.querySelector("#dashboardInsights")?.remove();
+  const filters = dashboard.filters;
+  const years = Array.from(new Set([
+    ...Array.from({ length: 5 }, (_, index) => new Date().getFullYear() - index),
+    Number(filters.year)
+  ])).sort((a, b) => b - a);
+  const properties = state.properties || [];
+  const monthly = dashboard.analytics.monthly;
+  const insights = document.createElement("section");
+  insights.id = "dashboardInsights";
+  insights.className = "dashboard-enhancements";
+  insights.innerHTML = `
+    <section class="setup-toolbar dashboard-filter-bar" aria-label="Dashboard filters">
+      <label>Month<input id="dashboardMonth" type="month" value="${escapeHtml(filters.month)}"></label>
+      <label>Year<select id="dashboardYear">${years.map(year => `<option value="${year}" ${year === Number(filters.year) ? "selected" : ""}>${year}</option>`).join("")}</select></label>
+      <label>From date<input id="dashboardFrom" type="date" value="${escapeHtml(filters.from || "")}"></label>
+      <label>To date<input id="dashboardTo" type="date" value="${escapeHtml(filters.to || "")}"></label>
+      <label>Property<select id="dashboardProperty"><option value="">All properties</option>${properties.map(property => `<option value="${escapeHtml(property.id)}" ${String(property.id) === filters.propertyId ? "selected" : ""}>${escapeHtml(property.name)}</option>`).join("")}</select></label>
+      <span class="setup-hint">Figures reflect saved payment, expense, stay and service-request records.</span>
+    </section>
+    <section class="setup-panel dashboard-analytics-panel">
+      <div class="setup-panel-heading"><div><h2>Financial snapshot</h2><p>Recorded collections and expenses for the selected period. Net rent is not full accounting profit.</p></div><span class="setup-icon">${iconMarkup("chart", 16)}</span></div>
+      <div class="ticket-metrics">
+        <article><span>Paid rent · selected month</span><strong>${money(dashboard.summary.rentCollected)}</strong></article>
+        <article><span>Outstanding rent · selected due month</span><strong>${money(dashboard.summary.outstandingRent)}</strong></article>
+        <article><span>Expenses · selected month</span><strong>${money(dashboard.summary.expenses)}</strong></article>
+        <article><span>Net rent after recorded expenses</span><strong>${money(dashboard.summary.netRentAfterExpenses)}</strong></article>
+      </div>
+      <div class="setup-columns dashboard-chart-columns">
+        <section><h3>Monthly rent collection</h3><div id="dashboardRentChart" class="chart-wrap" role="img" aria-label="Monthly paid rent collection"></div></section>
+        <section><h3>Monthly recorded expenses</h3><div id="dashboardExpenseChart" class="chart-wrap" role="img" aria-label="Monthly recorded expenses"></div></section>
+      </div>
+      <p class="dashboard-range-summary">Selected date range: ${escapeHtml(filters.from || `${filters.year}-01-01`)} to ${escapeHtml(filters.to || `${filters.year}-12-31`)} · Collected ${money(dashboard.summary.rangeCollections)} total (${money(dashboard.summary.rangeRent)} rent) · Expenses ${money(dashboard.summary.rangeExpenses)} · Net rent after expenses ${money(dashboard.summary.rangeNetRentAfterExpenses)}</p>
+    </section>
+    <div class="setup-columns dashboard-detail-columns">
+      <section class="setup-panel"><div class="setup-panel-heading"><div><h2>Property performance</h2><p>Current occupancy and recorded rent/expense totals for ${escapeHtml(filters.year)}.</p></div></div>
+        ${dashboard.analytics.propertyPerformance.length ? dashboard.analytics.propertyPerformance.map(property => `<div class="analytics-row"><span><strong>${escapeHtml(property.name)}</strong><small>${property.occupiedBeds} / ${property.totalBeds} beds · ${property.occupancy}% · ${property.activeTenants} active tenants</small></span><span class="dashboard-property-values"><strong>${money(property.rentCollected)} rent</strong><small>${money(property.expenses)} expenses · ${money(property.outstandingRent)} due</small></span></div>`).join("") : `<div class="empty-state">No property data is available for this account.</div>`}
+      </section>
+      <section class="setup-panel"><div class="setup-panel-heading"><div><h2>Tenant payment summary</h2><p>Current active stays and rent records for ${escapeHtml(filters.month)}.</p></div></div>
+        ${dashboard.analytics.tenantPayments.length ? dashboard.analytics.tenantPayments.map(tenant => `<div class="analytics-row"><span><strong>${escapeHtml(tenant.name)}</strong><small>${escapeHtml(tenant.property)} · Room ${escapeHtml(tenant.room)} · Due ${escapeHtml(validDateForDisplay(tenant.nextDueDate))}</small></span><span class="dashboard-property-values"><strong>${money(tenant.collected)} paid</strong><small>${money(tenant.outstanding)} due</small></span></div>`).join("") : `<div class="empty-state">No active tenant stays are recorded.</div>`}
+      </section>
+    </div>
+    <div class="setup-columns dashboard-detail-columns">
+      <section class="setup-panel"><div class="setup-panel-heading"><div><h2>Upcoming check-ins</h2><p>Active stays with move-in dates in the next 30 days.</p></div></div>
+        ${dashboard.analytics.upcomingCheckIns.length ? dashboard.analytics.upcomingCheckIns.map(stay => `<div class="analytics-row"><span><strong>${escapeHtml(stay.name)}</strong><small>${escapeHtml(stay.property)} · Room ${escapeHtml(stay.room)} · Bed ${escapeHtml(stay.bed)}</small></span><strong>${escapeHtml(validDateForDisplay(stay.date))}</strong></div>`).join("") : `<div class="empty-state">No upcoming move-ins are recorded.</div>`}
+        <p class="dashboard-coverage-note">Check-out dates and historical occupancy snapshots are not tracked by the current database.</p>
+      </section>
+      <section class="setup-panel"><div class="setup-panel-heading"><div><h2>Service &amp; maintenance</h2><p>${dashboard.summary.openRequests} open requests · ${dashboard.summary.maintenanceAlerts} open maintenance alerts.</p></div></div>
+        ${dashboard.analytics.openRequests.length ? dashboard.analytics.openRequests.map(ticket => `<div class="analytics-row"><span><strong>${escapeHtml(ticket.subject)}</strong><small>${escapeHtml(ticket.propertyName || ticket.property || "Property")} · ${escapeHtml(ticket.residentName)} · ${escapeHtml(ticket.category)}</small></span><span class="ticket-status status-${escapeHtml(ticket.status)}">${escapeHtml(ticket.status.replaceAll("_", " "))}</span></div>`).join("") : `<div class="empty-state">No open service requests.</div>`}
+      </section>
+    </div>`;
+  insights.insertAdjacentHTML("beforeend", `
+    <section class="setup-panel"><div class="setup-panel-heading"><div><h2>Recent transactions</h2><p>Payment history within the selected date range.</p></div></div>
+      ${dashboard.analytics.recentTransactions.length ? dashboard.analytics.recentTransactions.map(payment => `<div class="analytics-row"><span><strong>${escapeHtml(payment.resident)} · ${escapeHtml(payment.label)}</strong><small>${escapeHtml(payment.property)} · Room ${escapeHtml(payment.room)} · ${escapeHtml(validDateForDisplay(payment.date))}</small></span><span class="dashboard-property-values"><strong>${money(payment.amount)}</strong><small>${escapeHtml(payment.status)} · ${escapeHtml(payment.type)}</small></span></div>`).join("") : `<div class="empty-state">No transactions recorded in this date range.</div>`}
+    </section>`);
+  content.appendChild(insights);
+  renderChart(monthly.map(period => period.rent), monthly.map(period => period.label), "dashboardRentChart");
+  renderChart(monthly.map(period => period.expenses), monthly.map(period => period.label), "dashboardExpenseChart");
+  const reload = async () => {
+    const monthValue = insights.querySelector("#dashboardMonth").value || filters.month;
+    const yearValue = Number(insights.querySelector("#dashboardYear").value);
+    const selectedMonth = `${yearValue}-${monthValue.slice(5, 7)}`;
+    const query = new URLSearchParams();
+    query.set("month", selectedMonth);
+    query.set("year", String(yearValue));
+    for (const [key, selector] of [["from", "#dashboardFrom"], ["to", "#dashboardTo"], ["propertyId", "#dashboardProperty"]]) {
+      const value = insights.querySelector(selector).value;
+      if (value) query.set(key, value);
+    }
+    try {
+      const nextDashboard = await api(`/api/dashboard?${query}`);
+      state.dashboard = nextDashboard;
+      const currentUrl = new URL(window.location.href);
+      for (const key of ["month", "year", "from", "to", "propertyId"]) currentUrl.searchParams.delete(key);
+      query.forEach((value, key) => currentUrl.searchParams.set(key, value));
+      history.replaceState({ page: "Overview" }, "", `${currentUrl.pathname}${currentUrl.search}${currentUrl.hash}`);
+      renderDashboard();
+    } catch (error) {
+      showToast(error.message, "error");
+    }
+  };
+  const monthInput = insights.querySelector("#dashboardMonth");
+  const yearSelect = insights.querySelector("#dashboardYear");
+  monthInput.addEventListener("change", () => {
+    if (monthInput.value) yearSelect.value = monthInput.value.slice(0, 4);
+    reload();
+  });
+  yearSelect.addEventListener("change", () => {
+    const monthNumber = monthInput.value.slice(5, 7) || filters.month.slice(5, 7);
+    monthInput.value = `${yearSelect.value}-${monthNumber}`;
+    reload();
+  });
+  insights.querySelectorAll("#dashboardFrom, #dashboardTo, #dashboardProperty").forEach(control => control.addEventListener("change", reload));
 }
 
 function money(amount) {
@@ -652,6 +909,8 @@ async function renderRatesAndNotices(moduleContent) {
     profileForm.addEventListener("submit", async event => {
       event.preventDefault();
       const form = event.currentTarget;
+      const releaseSubmit = beginFormSubmit(form);
+      if (!releaseSubmit) return;
       const payload = {
         name: form.elements.name.value,
         location: form.elements.location.value,
@@ -669,10 +928,15 @@ async function renderRatesAndNotices(moduleContent) {
         await renderRatesAndNotices(moduleContent);
       } catch (error) {
         showToast(error.message);
+      } finally {
+        releaseSubmit();
       }
     });
     moduleContent.querySelector("#ratesForm").addEventListener("submit", async event => {
       event.preventDefault();
+      const form = event.currentTarget;
+      const releaseSubmit = beginFormSubmit(form);
+      if (!releaseSubmit) return;
       const rates = Array.from(event.currentTarget.querySelectorAll("[data-rate-id]")).map(fieldset => {
         const period = fieldset.dataset.rateId.startsWith("day-") ? "day" : "month";
         const foodIncluded = fieldset.dataset.rateId.includes("with-food");
@@ -693,6 +957,8 @@ async function renderRatesAndNotices(moduleContent) {
         await renderRatesAndNotices(moduleContent);
       } catch (error) {
         showToast(error.message);
+      } finally {
+        releaseSubmit();
       }
     });
     bindNoticeForm(propertyId);
@@ -722,13 +988,17 @@ async function renderRatesAndNotices(moduleContent) {
       form.scrollIntoView({ behavior: "smooth", block: "center" });
     }));
     list.querySelectorAll("[data-delete-notice]").forEach(button => button.addEventListener("click", async () => {
-      if (!window.confirm("Delete this notice? Residents will no longer see it.")) return;
+      if (!(await confirmAction("Delete this notice? Residents will no longer see it.", {
+        title: "Delete notice", confirmLabel: "Delete notice", destructive: true
+      }))) return;
+      button.disabled = true;
       try {
         await api(`/api/notices/${encodeURIComponent(button.dataset.deleteNotice)}`, { method: "DELETE" });
         showToast("Notice deleted.");
         await renderRatesAndNotices(moduleContent);
       } catch (error) {
         showToast(error.message);
+        button.disabled = false;
       }
     }));
   }
@@ -737,6 +1007,8 @@ async function renderRatesAndNotices(moduleContent) {
     const form = moduleContent.querySelector("#noticeForm");
     form.addEventListener("submit", async event => {
       event.preventDefault();
+      const releaseSubmit = beginFormSubmit(form, state.noticeBeingEdited ? "Saving notice…" : "Publishing…");
+      if (!releaseSubmit) return;
       const body = Object.fromEntries(new FormData(form).entries());
       const editingId = state.noticeBeingEdited;
       try {
@@ -752,6 +1024,8 @@ async function renderRatesAndNotices(moduleContent) {
         await renderRatesAndNotices(moduleContent);
       } catch (error) {
         showToast(error.message);
+      } finally {
+        releaseSubmit();
       }
     });
     moduleContent.querySelector("#cancelNoticeEdit").addEventListener("click", () => {
@@ -823,6 +1097,9 @@ function bindResidentTicketActions(moduleContent) {
   }));
   moduleContent.querySelectorAll("[data-reply-ticket]").forEach(form => form.addEventListener("submit", async event => {
     event.preventDefault();
+    const replyForm = event.currentTarget;
+    const releaseSubmit = beginFormSubmit(replyForm, "Sending…");
+    if (!releaseSubmit) return;
     const body = Object.fromEntries(new FormData(form).entries());
     try {
       await api(`/api/occupier/service-requests/${encodeURIComponent(form.dataset.replyTicket)}`, {
@@ -833,12 +1110,17 @@ function bindResidentTicketActions(moduleContent) {
       await renderResidentPortal(moduleContent);
     } catch (error) {
       showToast(error.message);
+    } finally {
+      releaseSubmit();
     }
   }));
 }
 
 async function renderResidentPortal(moduleContent) {
-  const stay = await api("/api/occupier/stay");
+  const [stay, residentPayments] = await Promise.all([
+    api("/api/occupier/stay"),
+    api("/api/occupier/payments")
+  ]);
   if (!stay.hasActiveStay) {
     const applications = stay.applications || await api("/api/occupier/applications");
     moduleContent.innerHTML = `
@@ -848,41 +1130,146 @@ async function renderResidentPortal(moduleContent) {
         <section class="resident-applications"><h3>Your stay requests</h3><p>We’ll update this list when a PG owner reviews your request.</p>
           ${applications.length ? applications.map(application => `<article class="resident-application"><div><strong>${escapeHtml(application.property)}</strong><small>${escapeHtml(application.rateLabel)} · ${application.foodIncluded ? "With food" : "Without food"} · ${validDateForDisplay(application.moveIn)}</small></div><span class="status-pill ${escapeHtml(application.approvalStatus)}">${escapeHtml(application.approvalStatus)}</span>${application.assignedRoom ? `<small>Room ${escapeHtml(application.assignedRoom)} · ${escapeHtml(application.assignedBed || "")}</small>` : ""}${application.ownerNote ? `<p>${escapeHtml(application.ownerNote)}</p>` : ""}</article>`).join("") : `<div class="empty-state">You haven’t requested a stay yet. Browse PGs to get started.</div>`}
         </section>
+        <article class="resident-card payment-history"><div class="resident-card-title"><span class="resident-icon tone-blue">${iconMarkup("wallet", 16)}</span><div><strong>Payment history</strong><small>Receipts remain available after a stay ends.</small></div></div>${renderResidentPaymentHistory(residentPayments)}</article>
       </section>`;
     moduleContent.querySelector("#findAStay").addEventListener("click", () => setPage("Find a PG"));
+    bindResidentPaymentActions(moduleContent);
     return;
   }
   const dueDate = new Date(`${stay.nextDueDate}T00:00:00`);
-  const rentStatus = dueDate < new Date(new Date().toISOString().slice(0, 10)) ? "OVERDUE" : "UPCOMING";
+  const rentStatus = stay.billing.status === "paid" ? "SETTLED" :
+    stay.billing.status === "pending" ? "PENDING" :
+      dueDate < new Date(new Date().toISOString().slice(0, 10)) ? "OVERDUE" : "UPCOMING";
+  const activeServiceRequests = stay.serviceRequests.filter(ticket => !["resolved", "closed"].includes(ticket.status)).length;
   moduleContent.innerHTML = `
     <section class="resident-portal">
       <div class="resident-welcome"><div><p class="eyebrow">YOUR STAY, MADE SIMPLE</p><h2>Hey, ${escapeHtml(stay.resident.name.split(" ")[0])} <span class="welcome-spark">${iconMarkup("sparkles", 16)}</span></h2><p>Room ${escapeHtml(stay.room)} · ${escapeHtml(stay.property.name)}, ${escapeHtml(stay.property.location)}</p></div><span class="resident-avatar">${escapeHtml(stay.resident.name.split(" ").map(part => part[0]).join("").slice(0, 2))}</span></div>
+      <div class="resident-summary-grid">
+        <article><span>Current rent</span><strong>${money(stay.billing.baseRent)}</strong><small>${escapeHtml(stay.plan.label)} · ${escapeHtml(stay.plan.period)}</small></article>
+        <article><span>Next due date</span><strong>${new Date(`${stay.nextDueDate}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}</strong><small>${rentStatus === "SETTLED" ? "Current period settled" : `${money(stay.billing.outstandingAmount)} due this period`}</small></article>
+        <article><span>Service requests</span><strong>${activeServiceRequests}</strong><small>${stay.serviceRequests.length} total · completed history retained</small></article>
+      </div>
       <div class="resident-grid">
-        <article class="resident-card rent-card"><div class="resident-card-top"><span>Next rent payment</span><span class="resident-status ${rentStatus.toLowerCase()}">${rentStatus}</span></div><strong>${money(stay.nextDueAmount)}</strong><p>Due ${new Date(`${stay.nextDueDate}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" })} · Room ${escapeHtml(stay.room)}</p><small>${escapeHtml(stay.plan.label)} · ${stay.plan.foodIncluded ? "Meals included" : "Meals not included"} · ${money(stay.plan.price)} / ${escapeHtml(stay.plan.period)}</small></article>
+        <article class="resident-card rent-card"><div class="resident-card-top"><span>Next rent payment</span><span class="resident-status ${rentStatus.toLowerCase()}">${rentStatus}</span></div><strong>${money(stay.nextDueAmount)}</strong><p>Due ${new Date(`${stay.nextDueDate}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" })} · Room ${escapeHtml(stay.room)}</p><small>${escapeHtml(stay.plan.label)} · ${stay.plan.foodIncluded ? "Meals included" : "Meals not included"} · ${money(stay.plan.price)} / ${escapeHtml(stay.plan.period)}</small><small>Outstanding for this billing period: ${money(stay.billing.outstandingAmount)}</small>
+          <div class="resident-billing-note">Payable here is contracted rent only. Previous balances, partial-payment balances, additional charges, late fees and discounts are not tracked by the current billing system.</div>
+          ${stay.billing.status === "pending" ? `<p class="demo-payment-note">A payment is pending for this billing period. Use the payment history below to complete an existing pending payment or cancel a DEMO attempt.</p>` : ""}
+          ${stay.billing.canPay ? `<form id="demoRentPaymentForm" class="resident-demo-form"><label>DEMO outcome<select name="outcome"><option value="success">Successful</option><option value="failed">Failed</option><option value="pending">Pending</option><option value="cancelled">Cancelled</option></select></label><button class="button button-primary" type="submit">${iconMarkup("wallet", 14)} Pay rent (DEMO)</button></form><p class="demo-payment-note">Local simulation only. No gateway is configured and no money will be transferred.</p>` : stay.plan.period !== "month" ? `<p class="demo-payment-note">DEMO online payment is available for monthly stays only. Ask the owner to record daily-plan payments.</p>` : stay.billing.status === "paid" ? `<p class="demo-payment-note">This rent period is already recorded as paid.</p>` : stay.billing.status !== "pending" ? `<p class="demo-payment-note">Online payment becomes available in the rent due month.</p>` : ""}</article>
         <article class="resident-card resident-requests-card"><div class="resident-card-title"><span class="resident-icon tone-peach">${iconMarkup("wrench", 16)}</span><div><strong>Your service requests</strong><small>Raise an issue and follow every update from your property team.</small></div></div><button class="resident-outline" id="newServiceRequest">${iconMarkup("plus", 14)} Raise a service request</button><div class="service-request-list">${stay.serviceRequests.length ? stay.serviceRequests.map(renderResidentTicket).join("") : `<p class="empty-inline">No requests yet. If something needs attention, your property team is here to help.</p>`}</div></article>
         <article class="resident-card"><div class="resident-card-title"><span class="resident-icon tone-lavender">${iconMarkup("clipboard", 16)}</span><div><strong>Property notices</strong><small>Updates from ${escapeHtml(stay.property.name)}</small></div></div><div class="occupier-notices">${renderOccupierNotices(stay.notices)}</div></article>
         <article class="resident-card"><div class="resident-card-title"><span class="resident-icon tone-mint">${iconMarkup("building", 16)}</span><div><strong>Your room &amp; stay</strong><small>Everything about your current stay</small></div></div><div class="resident-room"><span class="room-number">${escapeHtml(stay.room)}</span><span><strong>${escapeHtml(stay.bed)} · ${escapeHtml(stay.plan.label)}</strong><small>${escapeHtml(stay.property.amenities.join(" · "))}</small></span></div><div class="rule-list">${stay.property.houseRules.map(rule => `<p>• ${escapeHtml(rule)}</p>`).join("")}</div></article>
-        <article class="resident-card payment-history"><div class="resident-card-title"><span class="resident-icon tone-blue">${iconMarkup("wallet", 16)}</span><div><strong>Payment history</strong><small>Your recorded transactions</small></div></div>${stay.paymentHistory.length ? stay.paymentHistory.map(payment => `<div class="payment-history-row"><span><strong>${escapeHtml(payment.label)}</strong><small>${new Date(`${payment.date}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}</small></span><span><strong>${money(payment.amount)}</strong><small class="paid-label">${escapeHtml(payment.status)}</small></span></div>`).join("") : `<p class="empty-inline">No payments have been recorded yet.</p>`}</article>
+        <article class="resident-card payment-history"><div class="resident-card-title"><span class="resident-icon tone-blue">${iconMarkup("wallet", 16)}</span><div><strong>Payment history</strong><small>Your recorded transactions</small></div></div>${renderResidentPaymentHistory(residentPayments)}</article>
       </div>
       <p class="resident-footnote">A good place to call home. Need anything? Let your property team know.</p>
     </section>`;
   moduleContent.querySelector("#newServiceRequest").addEventListener("click", () => document.getElementById("serviceRequestModal").showModal());
+  bindResidentPaymentActions(moduleContent);
   bindResidentTicketActions(moduleContent);
 }
 
+function renderResidentPaymentHistory(payments) {
+  if (!payments.length) return `<p class="empty-inline">No payments have been recorded yet.</p>`;
+  return payments.map(payment => `<div class="payment-history-row">
+    <span><strong>${escapeHtml(payment.label)}</strong><small>${escapeHtml(validDateForDisplay(payment.date))} · ${escapeHtml(payment.property || "")} · Room ${escapeHtml(payment.room || "")}</small>${payment.isDemo ? `<small class="demo-tag">DEMO / SIMULATED · no money transferred</small>` : ""}${payment.failureReason ? `<small>${escapeHtml(payment.failureReason)}</small>` : ""}</span>
+    <span class="payment-history-value"><strong>${money(payment.amount)}</strong><small class="payment-status ${escapeHtml(statusClass(payment.status))}">${escapeHtml(payment.status)}</small><span class="payment-history-actions">
+      ${payment.status.toLowerCase() === "paid" ? `<a class="payment-row-action" href="/api/occupier/payments/${encodeURIComponent(payment.id)}/receipt.pdf" download>Download receipt</a>` : ""}
+      ${payment.status === "Pending" ? `<button class="payment-row-action" type="button" data-pay-existing-payment="${escapeHtml(payment.id)}">Pay now (DEMO)</button>` : ""}
+      ${payment.isDemo && payment.status === "Pending" ? `<button class="payment-row-action" type="button" data-cancel-demo-payment="${escapeHtml(payment.id)}">Cancel pending</button>` : ""}
+      </span>
+    </span>
+  </div>`).join("");
+}
+
+function bindResidentPaymentActions(moduleContent) {
+  const paymentForm = moduleContent.querySelector("#demoRentPaymentForm");
+  if (paymentForm) paymentForm.addEventListener("submit", async event => {
+    event.preventDefault();
+    const button = paymentForm.querySelector("button[type='submit']");
+    button.disabled = true;
+    paymentForm.dataset.idempotencyKey = paymentForm.dataset.idempotencyKey || crypto.randomUUID();
+    try {
+      const result = await api("/api/occupier/payments", {
+        method: "POST",
+        body: JSON.stringify({
+          idempotencyKey: paymentForm.dataset.idempotencyKey,
+          outcome: new FormData(paymentForm).get("outcome")
+        })
+      });
+      delete paymentForm.dataset.idempotencyKey;
+      const message = result.payment.status === "Paid"
+        ? "DEMO payment recorded as paid. No money was transferred."
+        : `DEMO payment recorded as ${result.payment.status.toLowerCase()}. No money was transferred.`;
+      showToast(message, result.payment.status === "Paid" ? "success" : "info");
+      await renderResidentPortal(moduleContent);
+    } catch (error) {
+      button.disabled = false;
+      showToast(error.message, "error");
+    }
+  });
+  moduleContent.querySelectorAll("[data-pay-existing-payment]").forEach(button => button.addEventListener("click", async () => {
+    button.disabled = true;
+    try {
+      const result = await api(`/api/occupier/payments/${encodeURIComponent(button.dataset.payExistingPayment)}/pay`, {
+        method: "POST",
+        body: JSON.stringify({ idempotencyKey: crypto.randomUUID() })
+      });
+      showToast(result.payment.status === "Paid"
+        ? "DEMO payment recorded as paid. No money was transferred."
+        : "Payment status updated.", "success");
+      await renderResidentPortal(moduleContent);
+    } catch (error) {
+      button.disabled = false;
+      showToast(error.message, "error");
+    }
+  }));
+  moduleContent.querySelectorAll("[data-cancel-demo-payment]").forEach(button => button.addEventListener("click", async () => {
+    button.disabled = true;
+    try {
+      await api(`/api/occupier/payments/${encodeURIComponent(button.dataset.cancelDemoPayment)}/cancel`, { method: "POST" });
+      showToast("Pending demo payment cancelled. No money was transferred.", "success");
+      await renderResidentPortal(moduleContent);
+    } catch (error) {
+      button.disabled = false;
+      showToast(error.message, "error");
+    }
+  }));
+}
+
 async function renderFindPG(moduleContent) {
+  const url = new URL(window.location.href);
+  const propertyId = url.searchParams.get("property");
+  if (propertyId && !state.publicProperty) {
+    try {
+      state.publicProperty = await api(`/api/public/properties/${encodeURIComponent(propertyId)}`);
+    } catch (error) {
+      state.publicProperty = null;
+      url.searchParams.delete("property");
+      history.replaceState({ page: "Find a PG" }, "", `${url.pathname}${url.search}${url.hash}`);
+      showToast(error.message, "error");
+    }
+  }
   if (state.publicProperty) return renderPublicProperty(moduleContent, state.publicProperty);
-  const properties = await api("/api/public/properties");
+  const searchParams = new URLSearchParams();
+  const initialQuery = url.searchParams.get("q") || "";
+  const initialCity = url.searchParams.get("city") || "";
+  if (initialQuery) searchParams.set("q", initialQuery);
+  if (initialCity) searchParams.set("city", initialCity);
+  const properties = await api(`/api/public/properties${searchParams.size ? `?${searchParams}` : ""}`);
   moduleContent.innerHTML = `
     <section class="public-search">
       <div class="public-search-hero"><div><p class="eyebrow">YOUR NEXT CHAPTER STARTS HERE</p><h2>Find a PG that feels right.</h2><p>Compare the real price, meals and deposit before you send an enquiry.</p></div><span class="search-illustration">${iconMarkup("building", 54)}</span></div>
-      <form id="publicSearchForm" class="public-search-controls"><label>Search by area, PG or amenity<input name="q" placeholder="Search name, area or amenity"></label><label>City<input name="city" placeholder="Any city"></label><button class="button button-primary" type="submit">Search PGs</button></form>
+      <form id="publicSearchForm" class="public-search-controls"><label>Search by area, PG or amenity<input name="q" placeholder="Search name, area or amenity" value="${escapeHtml(initialQuery)}"></label><label>City<input name="city" placeholder="Any city" value="${escapeHtml(initialCity)}"></label><button class="button button-primary" type="submit">${iconMarkup("search", 14)} Search PGs</button></form>
       <div class="listing-heading"><div><h2>Places to stay</h2><p id="listingCount">${properties.length} PGs with public listings</p></div><span class="trust-note">No install needed to enquire</span></div>
       <div id="publicPropertyList" class="public-property-grid">${renderPublicPropertyCards(properties)}</div>
     </section>`;
   moduleContent.querySelector("#publicSearchForm").addEventListener("submit", async event => {
     event.preventDefault();
     const params = new URLSearchParams(new FormData(event.currentTarget));
+    const routeUrl = new URL(window.location.href);
+    ["q", "city"].forEach(key => {
+      if (params.get(key)) routeUrl.searchParams.set(key, params.get(key));
+      else routeUrl.searchParams.delete(key);
+    });
+    history.pushState({ page: "Find a PG", filters: Object.fromEntries(params) }, "", `${routeUrl.pathname}${routeUrl.search}${routeUrl.hash}`);
     try {
       const results = await api(`/api/public/properties?${params}`);
       moduleContent.querySelector("#listingCount").textContent = `${results.length} ${results.length === 1 ? "PG" : "PGs"} found`;
@@ -912,6 +1299,9 @@ function bindPublicPropertyCards(moduleContent) {
   moduleContent.querySelectorAll("[data-view-property]").forEach(button => button.addEventListener("click", async () => {
     try {
       state.publicProperty = await api(`/api/public/properties/${encodeURIComponent(button.dataset.viewProperty)}`);
+      const routeUrl = new URL(window.location.href);
+      routeUrl.searchParams.set("property", button.dataset.viewProperty);
+      history.pushState({ page: "Find a PG", property: button.dataset.viewProperty }, "", `${routeUrl.pathname}${routeUrl.search}${routeUrl.hash}`);
       await renderFindPG(moduleContent);
       moduleContent.scrollIntoView({ behavior: "smooth", block: "start" });
     } catch (error) {
@@ -932,6 +1322,7 @@ function renderPublicPropertyRates(property, selectedRateId) {
 async function renderPublicProperty(moduleContent, property) {
   const defaultRate = property.rates[0];
   const canRequestStay = state.user?.role === "resident";
+  setBreadcrumb(property.name);
   moduleContent.innerHTML = `
     <section class="public-detail">
       <button class="back-link" id="backToListings">${iconMarkup("arrow-left", 15)} All PGs</button>
@@ -953,7 +1344,11 @@ async function renderPublicProperty(moduleContent, property) {
     </section>`;
   moduleContent.querySelector("#backToListings").addEventListener("click", () => {
     state.publicProperty = null;
-    renderFindPG(moduleContent).catch(error => showToast(error.message));
+    const routeUrl = new URL(window.location.href);
+    routeUrl.searchParams.delete("property");
+    history.pushState({ page: "Find a PG" }, "", `${routeUrl.pathname}${routeUrl.search}${routeUrl.hash}`);
+    setBreadcrumb(null);
+    renderFindPG(moduleContent).catch(error => showToast(error.message, "error"));
   });
   const form = moduleContent.querySelector("#stayRequestForm");
   moduleContent.querySelector("#residentSignIn")?.addEventListener("click", () => showAuthScreen("login", "resident"));
@@ -972,6 +1367,8 @@ async function renderPublicProperty(moduleContent, property) {
   updateSelectedRate();
   form.addEventListener("submit", async event => {
     event.preventDefault();
+    const releaseSubmit = beginFormSubmit(form, "Sending request…");
+    if (!releaseSubmit) return;
     const body = Object.fromEntries(new FormData(form).entries());
     body.propertyId = property.id;
     body.stayLength = Number(body.stayLength);
@@ -981,14 +1378,20 @@ async function renderPublicProperty(moduleContent, property) {
       form.querySelector("#viewStayRequests").addEventListener("click", () => setPage("Resident app"));
     } catch (error) {
       showToast(error.message);
+    } finally {
+      releaseSubmit();
     }
   });
 }
 
 async function renderOperations(moduleContent) {
   const [tickets, staff] = await Promise.all([api("/api/owner/service-requests"), api("/api/staff")]);
-  const selectedProperty = moduleContent.querySelector("#ticketPropertyFilter")?.value || "all";
-  const selectedStatus = moduleContent.querySelector("#ticketStatusFilter")?.value || "open";
+  const routeParams = new URLSearchParams(window.location.search);
+  const requestedProperty = moduleContent.querySelector("#ticketPropertyFilter")?.value || routeParams.get("property") || "all";
+  const selectedProperty = requestedProperty === "all" || state.properties.some(property => property.id === requestedProperty) ? requestedProperty : "all";
+  const requestedStatus = moduleContent.querySelector("#ticketStatusFilter")?.value || routeParams.get("status") || "all";
+  const allowedStatuses = ["all", "open", ...Object.keys(ticketStatusLabels)];
+  const selectedStatus = allowedStatuses.includes(requestedStatus) ? requestedStatus : "all";
   state.staff = staff;
   const visibleTickets = tickets.filter(ticket =>
     (selectedProperty === "all" || ticket.propertyId === selectedProperty) &&
@@ -1001,10 +1404,10 @@ async function renderOperations(moduleContent) {
     <section class="service-desk">
       <div class="service-desk-intro"><div><p class="eyebrow">PROPERTY OPERATIONS</p><h2>Resident service desk</h2><p>Receive requests, set the priority, assign a team member and keep the resident updated until it’s resolved.</p></div><span class="service-desk-icon">${iconMarkup("wrench", 35)}</span></div>
       <div class="ticket-metrics"><article><span>Needs assignment</span><strong>${newCount}</strong></article><article><span>Being handled</span><strong>${activeCount}</strong></article><article><span>Awaiting resident</span><strong>${resolvedCount}</strong></article></div>
-      <div class="ticket-filters"><label>Property<select id="ticketPropertyFilter"><option value="all">All properties</option>${state.properties.map(property => `<option value="${escapeHtml(property.id)}" ${property.id === selectedProperty ? "selected" : ""}>${escapeHtml(property.name)}</option>`).join("")}</select></label><label>Requests<select id="ticketStatusFilter"><option value="open" ${selectedStatus === "open" ? "selected" : ""}>Open requests</option><option value="all" ${selectedStatus === "all" ? "selected" : ""}>All requests</option>${Object.entries(ticketStatusLabels).map(([status, label]) => `<option value="${status}" ${status === selectedStatus ? "selected" : ""}>${escapeHtml(label)}</option>`).join("")}</select></label><span>${visibleTickets.length} ${visibleTickets.length === 1 ? "request" : "requests"}</span></div>
+      <div class="ticket-filters"><label>Search requests<input id="ticketSearch" type="search" placeholder="Ticket, resident, property or subject"></label><label>Property<select id="ticketPropertyFilter"><option value="all">All properties</option>${state.properties.map(property => `<option value="${escapeHtml(property.id)}" ${property.id === selectedProperty ? "selected" : ""}>${escapeHtml(property.name)}</option>`).join("")}</select></label><label>Requests<select id="ticketStatusFilter"><option value="open" ${selectedStatus === "open" ? "selected" : ""}>Open requests</option><option value="all" ${selectedStatus === "all" ? "selected" : ""}>All requests</option>${Object.entries(ticketStatusLabels).map(([status, label]) => `<option value="${status}" ${status === selectedStatus ? "selected" : ""}>${escapeHtml(label)}</option>`).join("")}</select></label><span id="ticketCount">${visibleTickets.length} ${visibleTickets.length === 1 ? "request" : "requests"}</span></div>
       <div class="owner-ticket-list">${visibleTickets.length ? visibleTickets.map(ticket => {
         const propertyStaff = staff.filter(member => member.propertyIds.includes(ticket.propertyId));
-        return `<article class="owner-ticket">
+        return `<article class="owner-ticket" data-listing-search="${escapeHtml(`${ticket.ticketNumber} ${ticket.subject} ${ticket.message} ${ticket.residentName} ${ticket.propertyName} ${ticket.category}`)}">
           <div class="owner-ticket-top"><div><span class="ticket-number">${escapeHtml(ticket.ticketNumber)}</span><span class="priority-pill priority-${escapeHtml(ticket.priority)}">${escapeHtml(ticketPriorityLabel(ticket.priority))} priority</span></div><span class="ticket-status status-${escapeHtml(ticket.status)}">${escapeHtml(ticketStatusLabel(ticket.status))}</span></div>
           <h3>${escapeHtml(ticket.subject)}</h3><div class="owner-ticket-meta"><span>${escapeHtml(ticket.category)}</span><span>${escapeHtml(ticket.propertyName)} · Room ${escapeHtml(ticket.room)}</span><span>From ${escapeHtml(ticket.residentName)}</span><span>${new Date(ticket.createdAt).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}</span></div>
           <p class="owner-ticket-description">${escapeHtml(ticket.message)}</p>
@@ -1012,11 +1415,34 @@ async function renderOperations(moduleContent) {
           <details class="ticket-history"><summary>Conversation &amp; work history · ${ticket.updates.length}</summary>${renderTicketTimeline(ticket.updates)}</details>
         </article>`;
       }).join("") : `<div class="empty-state">No requests match these filters.</div>`}</div>
+      ${visibleTickets.length ? `<div id="ticketSearchEmpty" class="empty-state" hidden>No requests match your search.</div><nav id="ticketPagination" class="finance-pagination" aria-label="Service request pages"></nav>` : ""}
       <p class="service-desk-note">Status changes and assignment notes are shared with the resident in their portal. Contact the resident before entering a room unless they gave permission.</p>
     </section>`;
-  const reload = () => renderOperations(moduleContent).catch(error => showToast(error.message));
-  moduleContent.querySelectorAll("#ticketPropertyFilter, #ticketStatusFilter").forEach(select => select.addEventListener("change", reload));
+  if (visibleTickets.length) bindListingControls({
+    container: moduleContent,
+    rowSelector: ".owner-ticket[data-listing-search]",
+    searchSelector: "#ticketSearch",
+    searchParam: "ticketSearch",
+    pageParam: "ticketPage",
+    paginationSelector: "#ticketPagination",
+    countSelector: "#ticketCount",
+    emptySelector: "#ticketSearchEmpty",
+    pageSize: 10
+  });
+  const reload = () => renderOperations(moduleContent).catch(error => showToast(error.message, "error"));
+  moduleContent.querySelectorAll("#ticketPropertyFilter, #ticketStatusFilter").forEach(select => select.addEventListener("change", () => {
+    const routeUrl = new URL(window.location.href);
+    const propertyFilter = moduleContent.querySelector("#ticketPropertyFilter").value;
+    const statusFilter = moduleContent.querySelector("#ticketStatusFilter").value;
+    if (propertyFilter === "all") routeUrl.searchParams.delete("property");
+    else routeUrl.searchParams.set("property", propertyFilter);
+    if (statusFilter === "open") routeUrl.searchParams.delete("status");
+    else routeUrl.searchParams.set("status", statusFilter);
+    history.replaceState({ page: "Operations" }, "", `${routeUrl.pathname}${routeUrl.search}${routeUrl.hash}`);
+    reload();
+  }));
   moduleContent.querySelectorAll("[data-ticket-assignee]").forEach(select => select.addEventListener("change", async () => {
+    select.disabled = true;
     try {
       await api(`/api/owner/service-requests/${encodeURIComponent(select.dataset.ticketAssignee)}`, {
         method: "PATCH",
@@ -1027,9 +1453,12 @@ async function renderOperations(moduleContent) {
     } catch (error) {
       showToast(error.message);
       await reload();
+    } finally {
+      if (select.isConnected) select.disabled = false;
     }
   }));
   moduleContent.querySelectorAll("[data-ticket-priority]").forEach(select => select.addEventListener("change", async () => {
+    select.disabled = true;
     try {
       await api(`/api/owner/service-requests/${encodeURIComponent(select.dataset.ticketPriority)}`, {
         method: "PATCH",
@@ -1040,6 +1469,8 @@ async function renderOperations(moduleContent) {
     } catch (error) {
       showToast(error.message);
       await reload();
+    } finally {
+      if (select.isConnected) select.disabled = false;
     }
   }));
 }
@@ -1054,59 +1485,136 @@ async function renderStaffWorkspace(moduleContent) {
         ${state.properties.length ? `<form id="staffInviteForm" class="staff-invite-form" novalidate>
           <label>Full name<input name="name" required minlength="2" maxlength="100" autocomplete="name" placeholder="Staff member's name"><small class="field-error" data-error-for="name" aria-live="polite"></small></label>
           <label>Email address<input name="email" type="email" required maxlength="254" autocomplete="email" placeholder="name@example.com"><small class="field-error" data-error-for="email" aria-live="polite"></small></label>
-          <label>Mobile number <span class="optional-label">Optional</span><input name="phone" type="tel" maxlength="30" autocomplete="tel" placeholder="+91 phone number"><small class="field-error" data-error-for="phone" aria-live="polite"></small></label>
+          <label>Mobile number<input name="phone" type="tel" required maxlength="30" autocomplete="tel" placeholder="+91 phone number"><small class="field-error" data-error-for="phone" aria-live="polite"></small></label>
           <label>Role / designation<input name="designation" required minlength="2" maxlength="100" placeholder="e.g. Property manager"><small class="field-error" data-error-for="designation" aria-live="polite"></small></label>
           <label>Property<select id="inviteProperty" name="propertyId" required>${state.properties.map(property => `<option value="${escapeHtml(property.id)}" ${property.id === selectedProperty ? "selected" : ""}>${escapeHtml(property.name)}</option>`).join("")}</select><small class="field-error" data-error-for="propertyId" aria-live="polite"></small></label>
-          <button class="button button-primary" type="submit">Send invitation ${iconMarkup("arrow-right", 15)}</button>
-        </form><p class="local-mail-note">${iconMarkup("info", 14)} Email is in local preview mode. Open the preview below to copy the activation link.</p>` : `<div class="empty-state">Create a PG property before inviting staff.</div>`}
+          <button class="button button-primary" type="submit">Create invitation ${iconMarkup("arrow-right", 15)}</button>
+        </form><p class="local-mail-note">${iconMarkup("info", 14)} No email provider is configured. Invitations are not emailed; use the secure local preview to share the activation link.</p>` : `<div class="empty-state">Create a PG property before inviting staff.</div>`}
         <div id="staffEmailPreview" class="staff-email-preview hidden"></div>
         <section class="staff-management-section"><h3>Invitations</h3>
           <div class="staff-directory">${directory.invitations.length ? directory.invitations.map(invitation => `<article class="staff-directory-row">
             <span class="staff-directory-avatar" aria-hidden="true">${escapeHtml((invitation.name || invitation.email || "?").split(/\s+/).slice(0, 2).map(part => part[0]).join("").toUpperCase())}</span>
             <span><strong>${escapeHtml(invitation.name || "Staff invitation")}</strong><small>${escapeHtml(invitation.email || "")} · ${escapeHtml(invitation.designation || "Staff")}</small></span>
             <small>${escapeHtml(invitation.propertyName)} · Expires ${escapeHtml(new Date(invitation.expiresAt).toLocaleString())}</small>
-            <span class="staff-status-badge status-${escapeHtml(invitation.status)}">${escapeHtml(invitation.status)}</span>
+            <span><span class="staff-status-badge status-${escapeHtml(invitation.status)}">${escapeHtml(invitation.status)}</span><small class="staff-delivery-status">${invitation.deliveryStatus === "not_sent" ? "Email not sent · local preview only" : "Delivery status unavailable"}</small></span>
             <span class="staff-row-actions">${invitation.status === "pending" ? `<button class="button button-secondary" type="button" data-invitation-preview="${escapeHtml(invitation.id)}">Preview email</button><button class="button button-secondary" type="button" data-invitation-resend="${escapeHtml(invitation.id)}">Resend</button><button class="button button-danger" type="button" data-invitation-revoke="${escapeHtml(invitation.id)}">Revoke</button>` : ["expired", "revoked"].includes(invitation.status) ? `<button class="button button-secondary" type="button" data-invitation-resend="${escapeHtml(invitation.id)}">Resend invitation</button>` : ""}</span>
           </article>`).join("") : `<div class="empty-state">No invitations yet. Add a team member to get started.</div>`}</div>
         </section>
         <section class="staff-management-section"><h3>Staff members</h3>
           <div class="staff-filter-row">
             <label>Search staff<input id="staffSearch" type="search" placeholder="Name, email or designation"></label>
+            <label>Role / responsibility<select id="staffRoleFilter"><option value="all">All roles</option>${[...new Set(directory.staff.map(member => member.designation))].sort((a, b) => a.localeCompare(b)).map(role => `<option value="${escapeHtml(role)}">${escapeHtml(role)}</option>`).join("")}</select></label>
             <label>Account status<select id="staffStatusFilter"><option value="all">All staff</option><option value="active">Active</option><option value="inactive">Inactive</option></select></label>
             <span id="staffCount"></span>
           </div>
           <div class="staff-directory" id="staffMemberList"></div>
+          <nav class="staff-pagination" id="staffPagination" aria-label="Staff pages"></nav>
         </section>
       </section>`;
     const staffList = moduleContent.querySelector("#staffMemberList");
+    const routeParams = new URLSearchParams(window.location.search);
+    const pageSize = 10;
+    let currentPage = Math.max(1, Number.parseInt(routeParams.get("staffPage") || "1", 10) || 1);
+    moduleContent.querySelector("#staffSearch").value = routeParams.get("staffSearch") || "";
+    moduleContent.querySelector("#staffStatusFilter").value = ["active", "inactive"].includes(routeParams.get("staffStatus")) ? routeParams.get("staffStatus") : "all";
+    const roles = [...new Set(directory.staff.map(member => member.designation))];
+    moduleContent.querySelector("#staffRoleFilter").value = roles.includes(routeParams.get("staffRole")) ? routeParams.get("staffRole") : "all";
+    const staffPagination = moduleContent.querySelector("#staffPagination");
+    const updateStaffQuery = (key, value, defaultValue = "") => {
+      const routeUrl = new URL(window.location.href);
+      if (!value || value === defaultValue) routeUrl.searchParams.delete(key);
+      else routeUrl.searchParams.set(key, value);
+      history.replaceState({ page: "Staff workspace" }, "", `${routeUrl.pathname}${routeUrl.search}${routeUrl.hash}`);
+    };
     const renderStaffMembers = () => {
       const query = moduleContent.querySelector("#staffSearch").value.trim().toLowerCase();
       const status = moduleContent.querySelector("#staffStatusFilter").value;
+      const role = moduleContent.querySelector("#staffRoleFilter").value;
       const filtered = directory.staff.filter(member =>
         (status === "all" || (member.active ? "active" : "inactive") === status) &&
+        (role === "all" || member.designation === role) &&
         `${member.name} ${member.email} ${member.designation} ${member.phone}`.toLowerCase().includes(query)
       );
-      moduleContent.querySelector("#staffCount").textContent = `${filtered.length} of ${directory.staff.length} staff`;
-      staffList.innerHTML = filtered.length ? filtered.map(member => `<article class="staff-directory-row">
+      const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
+      currentPage = Math.min(currentPage, pageCount);
+      const pageItems = filtered.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+      moduleContent.querySelector("#staffCount").textContent = `${filtered.length} match${filtered.length === 1 ? "" : "es"} · ${directory.staff.length} staff`;
+      staffList.innerHTML = pageItems.length ? pageItems.map(member => `<article class="staff-directory-row">
         <span class="staff-directory-avatar" aria-hidden="true">${escapeHtml(member.name.split(/\s+/).slice(0, 2).map(part => part[0]).join("").toUpperCase())}</span>
         <span><strong>${escapeHtml(member.name)}</strong><small>${escapeHtml(member.email)} · ${escapeHtml(member.designation)}${member.phone ? ` · ${escapeHtml(member.phone)}` : ""}</small></span>
         <small>${member.properties.map(property => escapeHtml(property.name)).join(", ")}</small>
         <span class="staff-status-badge ${member.active ? "status-active" : "status-inactive"}">${member.active ? "Active" : "Inactive"}</span>
         <span class="staff-row-actions">
+          <button class="button button-secondary" type="button" data-staff-view="${escapeHtml(member.id)}">View profile</button>
           <button class="button button-secondary" type="button" data-staff-edit="${escapeHtml(member.id)}">Edit</button>
           <button class="button button-secondary" type="button" data-staff-active="${escapeHtml(member.id)}" data-next-active="${!member.active}">${member.active ? "Deactivate" : "Activate"}</button>
           <button class="button button-danger" type="button" data-staff-delete="${escapeHtml(member.id)}">Delete</button>
         </span>
       </article>`).join("") : `<div class="empty-state">${directory.staff.length ? "No staff match these filters." : "Staff who accept their invitation will appear here."}</div>`;
+      const from = filtered.length ? (currentPage - 1) * pageSize + 1 : 0;
+      const to = Math.min(currentPage * pageSize, filtered.length);
+      staffPagination.innerHTML = pageCount > 1 ? `<span>Showing ${from}–${to} of ${filtered.length}</span><div><button class="button button-secondary" type="button" data-staff-page="${currentPage - 1}" ${currentPage === 1 ? "disabled" : ""}>Previous</button><span>Page ${currentPage} of ${pageCount}</span><button class="button button-secondary" type="button" data-staff-page="${currentPage + 1}" ${currentPage === pageCount ? "disabled" : ""}>Next</button></div>` : filtered.length ? `<span>Showing ${from}–${to} of ${filtered.length}</span>` : "";
     };
     renderStaffMembers();
-    moduleContent.querySelector("#staffSearch").addEventListener("input", renderStaffMembers);
-    moduleContent.querySelector("#staffStatusFilter").addEventListener("change", renderStaffMembers);
+    if (Number.parseInt(routeParams.get("staffPage") || "1", 10) !== currentPage) updateStaffQuery("staffPage", String(currentPage), "1");
+    moduleContent.querySelector("#staffSearch").addEventListener("input", () => {
+      currentPage = 1;
+      renderStaffMembers();
+      updateStaffQuery("staffSearch", moduleContent.querySelector("#staffSearch").value.trim());
+      updateStaffQuery("staffPage", "");
+    });
+    moduleContent.querySelector("#staffStatusFilter").addEventListener("change", () => {
+      currentPage = 1;
+      renderStaffMembers();
+      updateStaffQuery("staffStatus", moduleContent.querySelector("#staffStatusFilter").value, "all");
+      updateStaffQuery("staffPage", "");
+    });
+    moduleContent.querySelector("#staffRoleFilter").addEventListener("change", () => {
+      currentPage = 1;
+      renderStaffMembers();
+      updateStaffQuery("staffRole", moduleContent.querySelector("#staffRoleFilter").value, "all");
+      updateStaffQuery("staffPage", "");
+    });
+    staffPagination.addEventListener("click", event => {
+      const button = event.target.closest("[data-staff-page]");
+      if (!button || button.disabled) return;
+      currentPage = Number(button.dataset.staffPage);
+      renderStaffMembers();
+      updateStaffQuery("staffPage", String(currentPage), "1");
+    });
     staffList.addEventListener("click", async event => {
-      const button = event.target.closest("[data-staff-edit], [data-staff-active], [data-staff-delete]");
+      const button = event.target.closest("[data-staff-view], [data-staff-edit], [data-staff-active], [data-staff-delete]");
       if (!button) return;
-      const member = directory.staff.find(item => item.id === (button.dataset.staffEdit || button.dataset.staffActive || button.dataset.staffDelete));
+      const member = directory.staff.find(item => item.id === (button.dataset.staffView || button.dataset.staffEdit || button.dataset.staffActive || button.dataset.staffDelete));
       if (!member) return;
+      if (button.dataset.staffView) {
+        button.disabled = true;
+        try {
+          const profile = await api(`/api/owner/staff/${encodeURIComponent(member.id)}`);
+          const dialog = document.getElementById("staffProfileDialog");
+          const profileContent = dialog.querySelector("#staffProfileContent");
+          const formatDate = value => value ? new Date(value).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) : "Not recorded";
+          profileContent.innerHTML = `
+            <div class="staff-profile-grid">
+              <span><small>Account</small><strong class="staff-status-badge ${profile.staff.active ? "status-active" : "status-inactive"}">${profile.staff.active ? "Active" : "Inactive"}</strong></span>
+              <span><small>Role / responsibility</small><strong>${escapeHtml(profile.staff.designation)}</strong></span>
+              <span><small>Email</small><strong>${escapeHtml(profile.staff.email)}</strong></span>
+              <span><small>Phone</small><strong>${escapeHtml(profile.staff.phone || "Not provided")}</strong></span>
+              <span><small>Joined</small><strong>${escapeHtml(formatDate(profile.staff.joinedAt))}</strong></span>
+              <span><small>Invitation accepted</small><strong>${escapeHtml(formatDate(profile.staff.invitationAcceptedAt))}</strong></span>
+              <span class="staff-profile-properties"><small>Property access</small><strong>${profile.staff.properties.length ? profile.staff.properties.map(property => escapeHtml(property.name)).join(", ") : "No properties assigned"}</strong></span>
+              <span><small>Open assigned requests</small><strong>${profile.workSummary.open}</strong></span>
+              <span><small>Resolved / closed requests</small><strong>${profile.workSummary.completed}</strong></span>
+            </div>
+            <section class="staff-profile-requests"><h3>Recent assigned requests</h3>${profile.recentRequests.length ? profile.recentRequests.map(ticket => `<article><span><strong>${escapeHtml(ticket.ticketNumber)} · ${escapeHtml(ticket.subject)}</strong><small>${escapeHtml(ticket.propertyName)}</small></span><span class="ticket-status status-${escapeHtml(ticket.status)}">${escapeHtml(ticketStatusLabel(ticket.status))}</span></article>`).join("") : `<p class="empty-state">No assigned service requests yet.</p>`}</section>`;
+          dialog.showModal();
+        } catch (error) {
+          showToast(error.message, "error");
+        } finally {
+          button.disabled = false;
+        }
+        return;
+      }
       if (button.dataset.staffEdit) {
         const form = document.getElementById("staffEditForm");
         form.dataset.staffId = member.id;
@@ -1121,7 +1629,9 @@ async function renderStaffWorkspace(moduleContent) {
         return;
       }
       if (button.dataset.staffDelete) {
-        if (!window.confirm(`Permanently remove ${member.name}'s account? Open service requests must be reassigned first; historical request notes will be retained.`)) return;
+        if (!(await confirmAction(`Remove ${member.name}'s staff account? Open service requests must be reassigned first; historical request notes will be retained.`, {
+          title: "Remove staff account", confirmLabel: "Remove staff", destructive: true
+        }))) return;
         button.disabled = true;
         try {
           await api(`/api/owner/staff/${encodeURIComponent(member.id)}`, { method: "DELETE", body: JSON.stringify({}) });
@@ -1133,9 +1643,12 @@ async function renderStaffWorkspace(moduleContent) {
         }
         return;
       }
+      const active = button.dataset.nextActive === "true";
+      if (!active && !(await confirmAction(`Deactivate ${member.name}? Their sessions will be revoked and property access will be disabled.`, {
+        title: "Deactivate staff", confirmLabel: "Deactivate", destructive: true
+      }))) return;
       button.disabled = true;
       try {
-        const active = button.dataset.nextActive === "true";
         await api(`/api/owner/staff/${encodeURIComponent(member.id)}`, { method: "PATCH", body: JSON.stringify({ active }) });
         showToast(active ? "Staff account activated." : "Staff account deactivated and sessions revoked.", active ? "success" : "warning");
         await renderStaffWorkspace(moduleContent);
@@ -1151,14 +1664,14 @@ async function renderStaffWorkspace(moduleContent) {
         let message = "";
         if (input.name === "name" && value.length < 2) message = "Please enter your full name.";
         if (input.name === "email" && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) message = "Please enter a valid email address.";
-        if (input.name === "phone" && value) {
+        if (input.name === "phone") {
           const digits = value.replace(/\D/g, "").length;
-          if (digits < 7 || digits > 15) message = "Enter a valid phone number or leave the field blank.";
+          if (digits < 7 || digits > 15) message = "Enter a valid phone number.";
         }
         if (input.name === "designation" && value.length < 2) message = "Enter a staff role or designation.";
         if (input.name === "propertyId" && !value) message = "Choose a property.";
         input.setAttribute("aria-invalid", message ? "true" : "false");
-        form.querySelector(`[data-error-for="${input.name}"]`).textContent = message;
+        form.querySelector(`[data-error-for="${input.name}"]`).innerHTML = message ? `${iconMarkup("alert", 13)} ${escapeHtml(message)}` : "";
         return !message;
       };
       form.querySelectorAll("input, select").forEach(input => {
@@ -1175,16 +1688,16 @@ async function renderStaffWorkspace(moduleContent) {
         const payload = Object.fromEntries(new FormData(form).entries());
         const submitButton = form.querySelector('[type="submit"]');
         submitButton.disabled = true;
-        submitButton.textContent = "Sending invitation…";
+        submitButton.textContent = "Creating invitation…";
         try {
           const invitation = await api("/api/owner/staff-invitations", { method: "POST", body: JSON.stringify(payload) });
-          showToast("Staff invitation created. Open its local email preview.", "success");
+          showToast("Invitation created; no email was sent. Share the local preview link securely.", "warning");
           await renderStaffWorkspace(moduleContent);
           await showStaffEmailPreview(invitation.id, moduleContent);
         } catch (error) {
           showToast(error.message, "error");
           submitButton.disabled = false;
-          submitButton.innerHTML = `Send invitation ${iconMarkup("arrow-right", 15)}`;
+          submitButton.innerHTML = `Create invitation ${iconMarkup("arrow-right", 15)}`;
         }
       });
     }
@@ -1197,7 +1710,7 @@ async function renderStaffWorkspace(moduleContent) {
         await api(`/api/owner/staff-invitations/${encodeURIComponent(button.dataset.invitationResend)}/resend`, {
           method: "POST", body: JSON.stringify({})
         });
-        showToast("Invitation resent. The previous link is no longer valid.", "success");
+        showToast("Invitation renewed; no email was sent. The previous link is invalid.", "warning");
         await renderStaffWorkspace(moduleContent);
         await showStaffEmailPreview(button.dataset.invitationResend, moduleContent);
       } catch (error) {
@@ -1206,7 +1719,9 @@ async function renderStaffWorkspace(moduleContent) {
       }
     }));
     moduleContent.querySelectorAll("[data-invitation-revoke]").forEach(button => button.addEventListener("click", async () => {
-      if (!window.confirm("Revoke this pending invitation? Its activation link will stop working.")) return;
+      if (!(await confirmAction("Revoke this pending invitation? Its activation link will stop working.", {
+        title: "Revoke invitation", confirmLabel: "Revoke invitation", destructive: true
+      }))) return;
       button.disabled = true;
       try {
         await api(`/api/owner/staff-invitations/${encodeURIComponent(button.dataset.invitationRevoke)}/revoke`, {
@@ -1223,15 +1738,22 @@ async function renderStaffWorkspace(moduleContent) {
   }
 
   const tickets = await api("/api/staff/service-requests");
+  const activeTickets = tickets.filter(ticket => !["resolved", "closed"].includes(ticket.status));
+  const activeMaintenance = activeTickets.filter(ticket => ticket.category === "Maintenance").length;
+  const urgentTickets = activeTickets.filter(ticket => ticket.priority === "urgent").length;
   moduleContent.innerHTML = `
     <section class="staff-workspace">
       <div class="staff-welcome"><div><p class="eyebrow">STAFF TASKS</p><h2>Hi, ${escapeHtml(state.user.fullName.split(" ")[0])}.</h2><p>Keep residents in the loop as you work through each request.</p></div></div>
-      <div class="staff-queue-heading"><div><h3>Your assigned requests</h3><p>${tickets.length} ${tickets.length === 1 ? "task" : "tasks"} assigned to you</p></div><span class="staff-queue-count">${tickets.filter(ticket => ticket.status !== "resolved").length} active</span></div>
+      <div class="ticket-metrics staff-dashboard-metrics"><article><span>Assigned requests</span><strong>${tickets.length}</strong></article><article><span>Active requests</span><strong>${activeTickets.length}</strong></article><article><span>Maintenance</span><strong>${activeMaintenance}</strong></article><article><span>Urgent</span><strong>${urgentTickets}</strong></article></div>
+      <div class="staff-queue-heading"><div><h3>Your assigned requests &amp; history</h3><p>${tickets.length} ${tickets.length === 1 ? "request" : "requests"} assigned to you, including completed work</p></div><span class="staff-queue-count">${activeTickets.length} active</span></div>
       <div class="staff-ticket-list">${tickets.length ? tickets.map(ticket => {
         const actions = ticket.status === "assigned" || ticket.status === "reopened" ? `<button class="button button-primary" type="button" data-staff-status="in_progress" data-ticket-id="${escapeHtml(ticket.id)}">Start work</button>` :
           ticket.status === "in_progress" ? `<button class="button button-secondary" type="button" data-staff-status="waiting_for_resident" data-ticket-id="${escapeHtml(ticket.id)}">Need resident input</button><button class="button button-primary" type="button" data-staff-status="resolved" data-ticket-id="${escapeHtml(ticket.id)}">Mark resolved</button>` :
           ticket.status === "waiting_for_resident" ? `<button class="button button-secondary" type="button" data-staff-status="in_progress" data-ticket-id="${escapeHtml(ticket.id)}">Resume work</button><button class="button button-primary" type="button" data-staff-status="resolved" data-ticket-id="${escapeHtml(ticket.id)}">Mark resolved</button>` : `<span class="staff-resolved-note">Waiting for resident confirmation</span>`;
-        return `<article class="staff-ticket"><div class="owner-ticket-top"><div><span class="ticket-number">${escapeHtml(ticket.ticketNumber)}</span><span class="priority-pill priority-${escapeHtml(ticket.priority)}">${escapeHtml(ticketPriorityLabel(ticket.priority))} priority</span></div><span class="ticket-status status-${escapeHtml(ticket.status)}">${escapeHtml(ticketStatusLabel(ticket.status))}</span></div><h3>${escapeHtml(ticket.subject)}</h3><div class="owner-ticket-meta"><span>${escapeHtml(ticket.propertyName)} · Room ${escapeHtml(ticket.room)}</span><span>${escapeHtml(ticket.category)}</span><span>Resident: ${escapeHtml(ticket.residentName)}</span></div><p class="owner-ticket-description">${escapeHtml(ticket.message)}</p><p class="entry-permission">${ticket.accessPermission ? "Resident allows entry while away." : "Please arrange room access with the resident first."}</p><details class="ticket-history"><summary>Work history · ${ticket.updates.length}</summary>${renderTicketTimeline(ticket.updates)}</details><div class="staff-ticket-update"><label for="staff-note-${escapeHtml(ticket.id)}">Update for resident</label><textarea id="staff-note-${escapeHtml(ticket.id)}" data-staff-note="${escapeHtml(ticket.id)}" maxlength="500" placeholder="What did you check or fix?"></textarea><div class="staff-ticket-actions">${actions}</div></div></article>`;
+        const updateForm = ["closed", "resolved"].includes(ticket.status) ? "" : `<div class="staff-ticket-update"><label for="staff-note-${escapeHtml(ticket.id)}">Update for resident</label><textarea id="staff-note-${escapeHtml(ticket.id)}" data-staff-note="${escapeHtml(ticket.id)}" maxlength="500" placeholder="What did you check or fix?"></textarea><div class="staff-ticket-actions">${actions}</div></div>`;
+        const historyNote = ticket.status === "closed" ? `<p class="staff-resolved-note">Completed · retained in request history</p>` :
+          ticket.status === "resolved" ? `<p class="staff-resolved-note">Waiting for resident confirmation</p>` : "";
+        return `<article class="staff-ticket"><div class="owner-ticket-top"><div><span class="ticket-number">${escapeHtml(ticket.ticketNumber)}</span><span class="priority-pill priority-${escapeHtml(ticket.priority)}">${escapeHtml(ticketPriorityLabel(ticket.priority))} priority</span></div><span class="ticket-status status-${escapeHtml(ticket.status)}">${escapeHtml(ticketStatusLabel(ticket.status))}</span></div><h3>${escapeHtml(ticket.subject)}</h3><div class="owner-ticket-meta"><span>${escapeHtml(ticket.propertyName)} · Room ${escapeHtml(ticket.room)}</span><span>${escapeHtml(ticket.category)}</span><span>Resident: ${escapeHtml(ticket.residentName)}</span></div><p class="owner-ticket-description">${escapeHtml(ticket.message)}</p><p class="entry-permission">${ticket.accessPermission ? "Resident allows entry while away." : "Please arrange room access with the resident first."}</p><details class="ticket-history"><summary>Work history · ${ticket.updates.length}</summary>${renderTicketTimeline(ticket.updates)}</details>${updateForm}${historyNote}</article>`;
       }).join("") : `<div class="empty-state">Nothing assigned right now. Your owner will assign requests here when they need your help.</div>`}</div>
       <p class="service-desk-note">Your updates are visible to the resident and property owner.</p>
     </section>`;
@@ -1241,6 +1763,7 @@ async function renderStaffWorkspace(moduleContent) {
       showToast("Add a short update before moving this request.");
       return;
     }
+    button.disabled = true;
     try {
       await api(`/api/staff/service-requests/${encodeURIComponent(button.dataset.ticketId)}`, {
         method: "PATCH",
@@ -1250,6 +1773,7 @@ async function renderStaffWorkspace(moduleContent) {
       await renderStaffWorkspace(moduleContent);
     } catch (error) {
       showToast(error.message);
+      button.disabled = false;
     }
   }));
 }
@@ -1276,46 +1800,269 @@ async function showStaffEmailPreview(invitationId, moduleContent) {
 }
 
 async function renderPlatformAdmin(moduleContent) {
-  const registrations = await api("/api/admin/owner-registrations");
+  const url = new URL(window.location.href);
+  const params = url.searchParams;
+  const currentMonth = new Date();
+  const month = params.get("month") || `${currentMonth.getFullYear()}-${String(currentMonth.getMonth() + 1).padStart(2, "0")}`;
+  const year = month.slice(0, 4);
+  const view = ["owners", "properties", "activity"].includes(params.get("adminView")) ? params.get("adminView") : "owners";
+  const ownerStatus = params.get("ownerStatus") || "all";
+  const propertyStatus = params.get("propertyStatus") || "all";
+  const ownerPage = Number(params.get("ownerPage") || 1);
+  const propertyPage = Number(params.get("propertyPage") || 1);
+  const activityPage = Number(params.get("activityPage") || 1);
+  const ownerSearch = params.get("ownerSearch") || "";
+  const propertySearch = params.get("propertySearch") || "";
+  const dashboardParams = new URLSearchParams({ month, year });
+  const ownerParams = new URLSearchParams({ page: String(ownerPage), status: ownerStatus, search: ownerSearch });
+  const propertyParams = new URLSearchParams({ page: String(propertyPage), status: propertyStatus, search: propertySearch });
+  dashboardParams.set("month", month);
+  dashboardParams.set("year", year);
+  const requests = [api(`/api/admin/dashboard?${dashboardParams}`)];
+  if (view === "owners") requests.push(api(`/api/admin/organizations?${ownerParams}`));
+  if (view === "properties") requests.push(api(`/api/admin/properties?${propertyParams}`));
+  if (view === "activity") requests.push(api(`/api/admin/activity?page=${activityPage}`));
+  const [dashboard, directory] = await Promise.all(requests);
+  const summary = dashboard.summary;
+  const updateQuery = changes => {
+    const nextUrl = new URL(window.location.href);
+    for (const [key, value] of Object.entries(changes)) {
+      if (value === null || value === "") nextUrl.searchParams.delete(key);
+      else nextUrl.searchParams.set(key, String(value));
+    }
+    history.replaceState({ page: "Platform admin" }, "", `${nextUrl.pathname}${nextUrl.search}${nextUrl.hash}`);
+    renderPlatformAdmin(moduleContent).catch(error => showToast(error.message, "error"));
+  };
+  const ownerStatusOptions = [
+    ["all", "All owners", summary.owners],
+    ["pending_review", "Pending", summary.pendingOwnerReviews],
+    ["active", "Approved", summary.activeOwners],
+    ["suspended", "Inactive", summary.deactivatedOwners],
+    ["rejected", "Rejected", summary.rejectedOwners]
+  ];
+  const listingStatusOptions = [
+    ["all", "All PGs", summary.properties + summary.archivedProperties],
+    ["active", "Active", summary.activeProperties],
+    ["inactive", "Inactive", summary.inactiveProperties],
+    ["archived", "Archived", summary.archivedProperties]
+  ];
+  const paginationMarkup = (kind, result) => {
+    const pageCount = Math.max(1, result.pageCount);
+    return `<div class="admin-pagination"><span>Showing ${result.total ? (result.page - 1) * result.pageSize + 1 : 0}–${Math.min(result.page * result.pageSize, result.total)} of ${result.total}</span><div><button class="button button-secondary" type="button" data-admin-page="${kind}" data-page="${result.page - 1}" ${result.page <= 1 ? "disabled" : ""}>Previous</button><span>Page ${result.page} of ${pageCount}</span><button class="button button-secondary" type="button" data-admin-page="${kind}" data-page="${result.page + 1}" ${result.page >= pageCount ? "disabled" : ""}>Next</button></div></div>`;
+  };
+  const ownerRows = view === "owners" && directory.items.length ? directory.items.map(owner => {
+    const statusClass = owner.status === "active" ? "booking" : owner.status === "pending_review" ? "follow-up" : owner.status === "suspended" ? "inactive" : "lost";
+    const statusLabel = owner.status === "pending_review" ? "Pending review" : owner.status === "suspended" ? "Deactivated" : owner.status.charAt(0).toUpperCase() + owner.status.slice(1);
+    const actions = owner.status === "pending_review"
+      ? `<button class="button button-primary" type="button" data-owner-decision="approve" data-owner-id="${escapeHtml(owner.userId)}">Approve</button><button class="button button-danger" type="button" data-owner-decision="reject" data-owner-id="${escapeHtml(owner.userId)}">Reject</button>`
+      : owner.status === "active"
+        ? `<button class="button button-secondary" type="button" data-admin-owner-active="false" data-owner-id="${escapeHtml(owner.userId)}">Deactivate</button>`
+        : owner.status === "suspended"
+          ? `<button class="button button-secondary" type="button" data-admin-owner-active="true" data-owner-id="${escapeHtml(owner.userId)}">Activate</button>`
+          : `<span class="admin-action-note">No available action</span>`;
+    return `<tr><td><strong>${escapeHtml(owner.organizationName)}</strong><small>${escapeHtml(owner.propertyCount)} PG listings · ${escapeHtml(owner.activePropertyCount)} active</small></td><td><strong>${escapeHtml(owner.fullName)}</strong><small>${escapeHtml(owner.email)}${owner.phone ? ` · ${escapeHtml(owner.phone)}` : ""}</small></td><td><span class="status-pill ${statusClass}">${escapeHtml(statusLabel)}</span></td><td>${new Date(owner.createdAt).toLocaleDateString()}</td><td><div class="admin-row-actions">${actions}</div></td></tr>`;
+  }).join("") : "";
+  const propertyRows = view === "properties" && directory.items.length ? directory.items.map(property => {
+    const status = property.archived ? "Archived" : property.active ? (property.published ? "Active · published" : "Active · private") : "Inactive";
+    const statusClass = property.archived ? "inactive" : property.active ? "booking" : "follow-up";
+    const actions = property.archived
+      ? `<span class="admin-action-note">History retained</span>`
+      : `<button class="button button-secondary" type="button" data-admin-property-active="${!property.active}" data-property-id="${escapeHtml(property.id)}" ${!property.active && property.activeStays ? `disabled title="${property.activeStays} active stays must be completed first"` : ""}>${property.active ? "Deactivate" : "Activate"}</button><button class="button button-danger" type="button" data-admin-property-archive="${escapeHtml(property.id)}" ${property.activeStays ? `disabled title="${property.activeStays} active stays must be completed first"` : ""}>Delete</button>`;
+    return `<tr><td><strong>${escapeHtml(property.name)}</strong><small>${escapeHtml(property.location)} · ${escapeHtml(property.city)}</small></td><td><strong>${escapeHtml(property.organizationName)}</strong><small>${escapeHtml(property.ownerName)} · ${escapeHtml(property.ownerEmail)}</small></td><td><span class="status-pill ${statusClass}">${escapeHtml(status)}</span><small>${property.activeStays} active ${property.activeStays === 1 ? "stay" : "stays"} · ${property.capacity} beds</small></td><td>${new Date(property.createdAt).toLocaleDateString()}</td><td><div class="admin-row-actions">${actions}</div></td></tr>`;
+  }).join("") : "";
+  const activityRows = view === "activity" ? directory.items : [];
   moduleContent.innerHTML = `
-    <section class="setup-panel">
-      <div class="setup-panel-heading"><div><h2>Owner verification queue</h2><p>Review new PG owner registrations before they can publish public listings.</p></div><span class="setup-icon">${iconMarkup("shield", 16)}</span></div>
-      ${registrations.length ? `<div class="admin-registration-list">${registrations.map(owner => `<article class="admin-registration"><div><strong>${escapeHtml(owner.organizationName)}</strong><small>${escapeHtml(owner.fullName)} · ${escapeHtml(owner.email)}${owner.phone ? ` · ${escapeHtml(owner.phone)}` : ""}</small><small>Submitted ${new Date(owner.submittedAt).toLocaleString()}</small></div><div class="admin-registration-actions"><button class="button button-secondary" type="button" data-owner-decision="reject" data-owner-id="${escapeHtml(owner.userId)}">Reject</button><button class="button button-primary" type="button" data-owner-decision="approve" data-owner-id="${escapeHtml(owner.userId)}">Approve</button></div></article>`).join("")}</div>` : `<div class="empty-state">No owner registrations are waiting for review.</div>`}
-    </section>`;
+    <section class="setup-panel admin-console-hero">
+      <div class="setup-panel-heading"><div><p class="eyebrow">STAYWISE ADMINISTRATOR</p><h2>PG network at a glance</h2><p>Live totals for PG owners and active, inactive, and archived listings.</p></div></div>
+      <div class="admin-console-metrics">
+        <article><span>Total PG listings</span><strong>${summary.properties}</strong><small>Active and inactive, excluding archived</small></article>
+        <article><span>Active PGs</span><strong>${summary.activeProperties}</strong><small>Listings marked active</small></article>
+        <article><span>Inactive PGs</span><strong>${summary.inactiveProperties}</strong><small>Deactivated listings</small></article>
+        <article><span>Pending approvals</span><strong>${summary.pendingOwnerReviews}</strong><small>Owner accounts awaiting review</small></article>
+      </div>
+    </section>
+    <nav class="admin-console-tabs" aria-label="Platform administration sections">
+      <button type="button" data-admin-view="owners" aria-current="${view === "owners" ? "page" : "false"}">PG owners <span>${summary.owners}</span></button>
+      <button type="button" data-admin-view="properties" aria-current="${view === "properties" ? "page" : "false"}">PG listings <span>${summary.properties}</span></button>
+      <button type="button" data-admin-view="activity" aria-current="${view === "activity" ? "page" : "false"}">${iconMarkup("clock", 15)} Activity log</button>
+    </nav>
+    ${view === "owners" ? `<section class="setup-panel admin-directory-panel">
+      <div class="setup-panel-heading"><div><h2>PG owner accounts</h2><p>Approve new owners or control access for existing accounts.</p></div></div>
+      <form class="admin-directory-filters" id="adminOwnerFilters"><label>Search owners<input name="search" type="search" value="${escapeHtml(ownerSearch)}" placeholder="PG, owner name or email"></label><button class="button button-primary" type="submit">Search</button></form>
+      <div class="admin-status-tabs" role="group" aria-label="Filter PG owners">${ownerStatusOptions.map(([value, label, count]) => `<button type="button" data-owner-status="${value}" aria-pressed="${ownerStatus === value}">${label}<span>${count}</span></button>`).join("")}</div>
+      <div class="admin-table-wrap" role="region" aria-label="PG owner account results" tabindex="0"><table class="admin-directory-table"><thead><tr><th>PG / organization</th><th>Owner</th><th>Account status</th><th>Joined</th><th>Actions</th></tr></thead><tbody>${ownerRows || `<tr><td colspan="5"><div class="empty-state">${ownerSearch ? "No owners match your search." : "No PG owner accounts in this status."}</div></td></tr>`}</tbody></table></div>
+      ${paginationMarkup("owner", directory)}
+    </section>` : ""}
+    ${view === "properties" ? `<section class="setup-panel admin-directory-panel">
+      <div class="setup-panel-heading"><div><h2>PG listings</h2><p>Monitor listing visibility and safely deactivate or archive PGs.</p></div></div>
+      <form class="admin-directory-filters" id="adminPropertyFilters"><label>Search PG listings<input name="search" type="search" value="${escapeHtml(propertySearch)}" placeholder="PG, owner, area or city"></label><button class="button button-primary" type="submit">Search</button></form>
+      <div class="admin-status-tabs" role="group" aria-label="Filter PG listings">${listingStatusOptions.map(([value, label, count]) => `<button type="button" data-property-status="${value}" aria-pressed="${propertyStatus === value}">${label}<span>${count}</span></button>`).join("")}</div>
+      <div class="admin-table-wrap" role="region" aria-label="PG listing results" tabindex="0"><table class="admin-directory-table"><thead><tr><th>PG listing</th><th>Owner</th><th>Status / occupancy</th><th>Listed</th><th>Actions</th></tr></thead><tbody>${propertyRows || `<tr><td colspan="5"><div class="empty-state">${propertySearch ? "No PG listings match your search." : "No PG listings in this status."}</div></td></tr>`}</tbody></table></div>
+      <p class="admin-retention-note">Delete safely archives a PG listing. Resident, payment, and expense history is retained; listings with active stays cannot be deactivated or archived.</p>
+      ${paginationMarkup("property", directory)}
+    </section>` : ""}
+    ${view === "activity" ? `<section class="setup-panel admin-directory-panel">
+      <div class="setup-panel-heading"><div><h2>Platform activity log</h2><p>Administrative approvals, access changes, and listing actions are recorded here.</p></div></div>
+      ${activityRows.length ? `<ol class="admin-activity-list">${activityRows.map(activity => `<li><span class="admin-activity-icon">${iconMarkup(activity.action.includes("reject") || activity.action.includes("deactivat") || activity.action.includes("archiv") ? "alert" : "check-circle", 16)}</span><div><strong>${escapeHtml(activity.action.replace(/_/g, " ").replace(/\b\w/g, char => char.toUpperCase()))}</strong><small>${escapeHtml(activity.targetName)} · ${escapeHtml(activity.targetType)} · ${escapeHtml(activity.previousStatus)} → ${escapeHtml(activity.newStatus)}</small><small>By ${escapeHtml(activity.actor)} · ${new Date(activity.createdAt).toLocaleString()}</small>${activity.note ? `<p>${escapeHtml(activity.note)}</p>` : ""}</div></li>`).join("")}</ol>` : `<div class="empty-state">No platform admin activity has been recorded yet.</div>`}
+      ${paginationMarkup("activity", directory)}
+    </section>` : ""}`;
+  moduleContent.querySelectorAll("[data-admin-view]").forEach(button => button.addEventListener("click", () => updateQuery({
+    adminView: button.dataset.adminView
+  })));
+  moduleContent.querySelectorAll("[data-owner-status]").forEach(button => button.addEventListener("click", () => updateQuery({
+    ownerStatus: button.dataset.ownerStatus, ownerPage: 1
+  })));
+  moduleContent.querySelectorAll("[data-property-status]").forEach(button => button.addEventListener("click", () => updateQuery({
+    propertyStatus: button.dataset.propertyStatus, propertyPage: 1
+  })));
+  moduleContent.querySelector("#adminOwnerFilters")?.addEventListener("submit", event => {
+    event.preventDefault();
+    updateQuery({ ownerSearch: new FormData(event.currentTarget).get("search"), ownerPage: 1 });
+  });
+  moduleContent.querySelector("#adminPropertyFilters")?.addEventListener("submit", event => {
+    event.preventDefault();
+    updateQuery({ propertySearch: new FormData(event.currentTarget).get("search"), propertyPage: 1 });
+  });
+  moduleContent.querySelectorAll("[data-admin-page]").forEach(button => button.addEventListener("click", () => {
+    updateQuery({ [`${button.dataset.adminPage}Page`]: button.dataset.page });
+  }));
   moduleContent.querySelectorAll("[data-owner-decision]").forEach(button => button.addEventListener("click", async () => {
     const decision = button.dataset.ownerDecision;
-    if (decision === "reject" && !window.confirm("Reject this owner registration?")) return;
+    if (!(await confirmAction(decision === "approve" ? "Approve this PG owner account? The owner will be able to publish listings." : "Reject this PG owner registration? The decision will be added to the platform activity log.", {
+      title: `${decision === "approve" ? "Approve" : "Reject"} PG owner`, confirmLabel: decision === "approve" ? "Approve owner" : "Reject owner", destructive: decision === "reject"
+    }))) return;
+    button.disabled = true;
     try {
       await api(`/api/admin/owner-registrations/${encodeURIComponent(button.dataset.ownerId)}`, {
         method: "PATCH",
         body: JSON.stringify({ decision })
       });
-      showToast(decision === "approve" ? "Owner account approved. They can now publish PG listings." : "Owner registration rejected.");
+      showToast(decision === "approve" ? "PG owner approved." : "PG owner registration rejected.", "success");
       await renderPlatformAdmin(moduleContent);
     } catch (error) {
-      showToast(error.message);
+      showToast(error.message, "error");
+      button.disabled = false;
+    }
+  }));
+  moduleContent.querySelectorAll("[data-admin-owner-active]").forEach(button => button.addEventListener("click", async () => {
+    const active = button.dataset.adminOwnerActive === "true";
+    if (!(await confirmAction(active ? "Reactivate this PG owner account?" : "Deactivate this PG owner account? Existing owner sessions will be signed out.", {
+      title: `${active ? "Activate" : "Deactivate"} PG owner`, confirmLabel: active ? "Activate owner" : "Deactivate owner", destructive: !active
+    }))) return;
+    button.disabled = true;
+    try {
+      await api(`/api/admin/organizations/${encodeURIComponent(button.dataset.ownerId)}/status`, {
+        method: "PATCH", body: JSON.stringify({ active })
+      });
+      showToast(active ? "PG owner activated." : "PG owner deactivated.", "success");
+      await renderPlatformAdmin(moduleContent);
+    } catch (error) {
+      showToast(error.message, "error");
+      button.disabled = false;
+    }
+  }));
+  moduleContent.querySelectorAll("[data-admin-property-active]").forEach(button => button.addEventListener("click", async () => {
+    const active = button.dataset.adminPropertyActive === "true";
+    if (!(await confirmAction(active ? "Reactivate this PG listing? It will remain private until its owner publishes it." : "Deactivate this PG listing? It will no longer be publicly listed.", {
+      title: `${active ? "Activate" : "Deactivate"} PG listing`, confirmLabel: active ? "Activate listing" : "Deactivate listing", destructive: !active
+    }))) return;
+    button.disabled = true;
+    try {
+      await api(`/api/admin/properties/${encodeURIComponent(button.dataset.propertyId)}/status`, {
+        method: "PATCH", body: JSON.stringify({ active })
+      });
+      showToast(active ? "PG listing activated." : "PG listing deactivated.", "success");
+      await renderPlatformAdmin(moduleContent);
+    } catch (error) {
+      showToast(error.message, "error");
+      button.disabled = false;
+    }
+  }));
+  moduleContent.querySelectorAll("[data-admin-property-archive]").forEach(button => button.addEventListener("click", async () => {
+    if (!(await confirmAction("Delete this PG listing from the platform? It will be safely archived; resident, payment, and expense history will be retained.", {
+      title: "Delete PG listing", confirmLabel: "Delete / archive listing", destructive: true
+    }))) return;
+    button.disabled = true;
+    try {
+      await api(`/api/admin/properties/${encodeURIComponent(button.dataset.adminPropertyArchive)}/archive`, {
+        method: "POST", body: JSON.stringify({ note: "Archived by a platform administrator." })
+      });
+      showToast("PG listing archived. Historical records were retained.", "success");
+      await renderPlatformAdmin(moduleContent);
+    } catch (error) {
+      showToast(error.message, "error");
+      button.disabled = false;
     }
   }));
 }
 
 async function renderPropertiesPage(moduleContent) {
   const properties = state.properties;
-  moduleContent.innerHTML = properties.length ? `
-    <section class="dynamic-property-grid">${properties.map(property => {
+  const routeParams = new URLSearchParams(window.location.search);
+  moduleContent.innerHTML = `
+    <section class="listing-toolbar"><label>Search properties<input id="propertySearch" type="search" value="${escapeHtml(routeParams.get("propertySearch") || "")}" placeholder="Name, area or city"></label><label>Status<select id="propertyStatusFilter"><option value="all">All properties</option><option value="active">Active</option><option value="inactive">Inactive</option><option value="archived">Archived</option></select></label><span id="propertySearchCount"></span></section>
+    ${properties.length ? `<section class="dynamic-property-grid" id="propertyList">${properties.map(property => {
       const available = Math.max(0, property.capacity - property.occupied);
       const occupancy = property.capacity ? Math.round((property.occupied / property.capacity) * 100) : 0;
       const activeRates = property.rates.filter(rate => rate.enabled).length;
-      return `<article class="setup-panel dynamic-property-card">
-        <div class="setup-panel-heading"><div><h2>${escapeHtml(property.name)}</h2><p>${escapeHtml(property.location)} · ${escapeHtml(property.city)}</p></div><span class="status-pill ${property.published ? "published" : "draft"}">${property.published ? "Published" : "Private draft"}</span></div>
+      return `<article class="setup-panel dynamic-property-card" data-listing-search="${escapeHtml(`${property.name} ${property.location} ${property.city}`)}" data-property-search="${escapeHtml(`${property.name} ${property.location} ${property.city}`)}" data-property-status="${property.archived ? "archived" : property.active ? "active" : "inactive"}">
+        <div class="setup-panel-heading"><div><h2>${escapeHtml(property.name)}</h2><p>${escapeHtml(property.location)} · ${escapeHtml(property.city)}</p></div><span class="status-pill ${property.archived ? "inactive" : property.active ? (property.published ? "published" : "draft") : "inactive"}">${property.archived ? "Archived" : property.active ? (property.published ? "Published" : "Private draft") : "Inactive"}</span></div>
         <p>${escapeHtml(property.description || "No property description added yet.")}</p>
         <div class="property-summary-metrics"><span><strong>${property.occupied} / ${property.capacity}</strong><small>Beds occupied</small></span><span><strong>${available}</strong><small>Beds available</small></span><span><strong>${occupancy}%</strong><small>Occupancy</small></span><span><strong>${activeRates}</strong><small>Active rates</small></span></div>
         <div class="mini-progress"><span style="width:${occupancy}%"></span></div>
-        <button class="button button-secondary" type="button" data-property-settings="${escapeHtml(property.id)}">Edit property &amp; rates</button>
+        ${property.archived ? `<p class="admin-retention-note">Archived by a platform administrator. Historical records are retained and this PG cannot be republished.</p>` : `<div class="staff-row-actions"><button class="button button-secondary" type="button" data-property-settings="${escapeHtml(property.id)}">Edit property &amp; rates</button><button class="button button-secondary" type="button" data-property-toggle="${escapeHtml(property.id)}" data-next-active="${!property.active}" ${property.occupied && property.active ? "disabled title=\"End or transfer active stays first\"" : ""}>${property.active ? "Deactivate" : "Activate"}</button><button class="button button-danger" type="button" data-property-delete="${escapeHtml(property.id)}">Delete if unused</button></div>`}
       </article>`;
-    }).join("")}</section>` : `<section class="empty-state">No PG properties yet. Add a property to start configuring rooms, pricing and notices.</section>`;
+    }).join("")}</section><div id="propertySearchEmpty" class="empty-state" hidden>No properties match these filters.</div><nav id="propertyPagination" class="finance-pagination" aria-label="Property pages"></nav>` : `<section class="empty-state">No PG properties yet. Add a property to start configuring rooms, pricing and notices.</section>`}`;
+  if (properties.length) bindListingControls({
+    container: moduleContent,
+    rowSelector: ".dynamic-property-card",
+    searchSelector: "#propertySearch",
+    searchParam: "propertySearch",
+    pageParam: "propertyPage",
+    paginationSelector: "#propertyPagination",
+    countSelector: "#propertySearchCount",
+    emptySelector: "#propertySearchEmpty",
+    pageSize: 10,
+    filters: [{ selector: "#propertyStatusFilter", param: "propertyStatus", datasetKey: "propertyStatus", defaultValue: "all" }]
+  });
   moduleContent.querySelectorAll("[data-property-settings]").forEach(button => button.addEventListener("click", () => {
     state.selectedPropertyId = button.dataset.propertySettings;
     setPage("Rates & notices");
+  }));
+  moduleContent.querySelectorAll("[data-property-toggle]").forEach(button => button.addEventListener("click", async () => {
+    const property = properties.find(item => item.id === button.dataset.propertyToggle);
+    if (!property) return;
+    const active = button.dataset.nextActive === "true";
+    if (!active && !(await confirmAction(`Deactivate ${property.name}? It will be unpublished. Existing business history will be retained.`, {
+      title: "Deactivate property", confirmLabel: "Deactivate", destructive: true
+    }))) return;
+    button.disabled = true;
+    try {
+      await api(`/api/properties/${encodeURIComponent(property.id)}`, { method: "PATCH", body: JSON.stringify({ active }) });
+      property.active = active;
+      if (!active) property.published = false;
+      showToast(active ? "Property activated." : "Property deactivated and unpublished.", active ? "success" : "warning");
+      await renderPropertiesPage(moduleContent);
+    } catch (error) {
+      showToast(error.message, "error");
+      button.disabled = false;
+    }
+  }));
+  moduleContent.querySelectorAll("[data-property-delete]").forEach(button => button.addEventListener("click", async () => {
+    const property = properties.find(item => item.id === button.dataset.propertyDelete);
+    if (!property || !(await confirmAction(`Permanently delete ${property.name}? This is only allowed when it has no linked business records.`, {
+      title: "Delete property", confirmLabel: "Delete property", destructive: true
+    }))) return;
+    button.disabled = true;
+    try {
+      await api(`/api/properties/${encodeURIComponent(property.id)}`, { method: "DELETE", body: JSON.stringify({}) });
+      state.properties = properties.filter(item => item.id !== property.id);
+      showToast("Unused property deleted.", "success");
+      await renderPropertiesPage(moduleContent);
+    } catch (error) {
+      showToast(error.message, "error");
+      button.disabled = false;
+    }
   }));
 }
 
@@ -1325,12 +2072,62 @@ async function renderResidentsPage(moduleContent) {
   moduleContent.innerHTML = residents.length ? `
     <section class="setup-panel">
       <div class="setup-panel-heading"><div><h2>Resident stays</h2><p>Resident records and room assignments stored for your properties.</p></div><span class="setup-icon">${residents.length}</span></div>
-      <div class="lead-table-wrap"><table class="lead-table"><thead><tr><th>RESIDENT</th><th>PROPERTY</th><th>ROOM / BED</th><th>PLAN</th><th>START DATE</th><th>NEXT DUE</th><th>STATUS</th></tr></thead><tbody>${residents.map(resident => {
+      <div class="listing-toolbar"><label>Search residents<input id="residentSearch" type="search" placeholder="Name, property or room"></label><label>Property<select id="residentPropertyFilter"><option value="all">All properties</option>${state.properties.map(property => `<option value="${escapeHtml(property.id)}">${escapeHtml(property.name)}</option>`).join("")}</select></label><label>Status<select id="residentStatusFilter"><option value="all">All stays</option><option value="active">Active</option><option value="ended">Ended</option></select></label><span id="residentSearchCount"></span></div>
+      <div class="lead-table-wrap responsive-table" role="region" aria-label="Resident stay records" tabindex="0"><table class="lead-table resident-table"><thead><tr><th>RESIDENT</th><th>PROPERTY</th><th>ROOM / BED</th><th>PLAN</th><th>START DATE</th><th>NEXT DUE</th><th>STATUS</th><th>ACTIONS</th></tr></thead><tbody>${residents.map(resident => {
         const property = state.properties.find(item => item.id === resident.propertyId);
         const plan = property?.rates.find(rate => rate.id === resident.planId);
-        return `<tr><td><span class="lead-person"><span class="lead-initials">${escapeHtml(resident.resident.name.split(/\s+/).slice(0, 2).map(part => part[0]).join("").toUpperCase())}</span><span><strong>${escapeHtml(resident.resident.name)}</strong><small>${escapeHtml(resident.resident.phone || "No phone recorded")}</small></span></span></td><td>${escapeHtml(resident.property)}</td><td>${escapeHtml(resident.room)} · ${escapeHtml(resident.bed)}</td><td>${escapeHtml(plan ? rateLabel(plan) : "Rate unavailable")} · ${money(resident.contractedPrice)}</td><td>${escapeHtml(validDateForDisplay(resident.startDate))}</td><td>${escapeHtml(validDateForDisplay(resident.nextDueDate))}</td><td><span class="status-pill ${escapeHtml(statusClass(resident.status))}">${escapeHtml(resident.status)}</span></td></tr>`;
+        return `<tr data-listing-search="${escapeHtml(`${resident.resident.name} ${resident.resident.phone || ""} ${resident.property} ${resident.room} ${resident.bed}`)}" data-resident-search="${escapeHtml(`${resident.resident.name} ${resident.resident.phone || ""} ${resident.property} ${resident.room} ${resident.bed}`)}" data-resident-property="${escapeHtml(resident.propertyId)}" data-resident-status="${escapeHtml(resident.status)}"><td><span class="lead-person"><span class="lead-initials">${escapeHtml(resident.resident.name.split(/\s+/).slice(0, 2).map(part => part[0]).join("").toUpperCase())}</span><span><strong>${escapeHtml(resident.resident.name)}</strong><small>${escapeHtml(resident.resident.phone || "No phone recorded")}</small></span></span></td><td>${escapeHtml(resident.property)}</td><td>${escapeHtml(resident.room)} · ${escapeHtml(resident.bed)}</td><td>${escapeHtml(plan ? rateLabel(plan) : "Rate unavailable")} · ${money(resident.contractedPrice)}</td><td>${escapeHtml(validDateForDisplay(resident.startDate))}</td><td>${escapeHtml(validDateForDisplay(resident.nextDueDate))}</td><td><span class="status-pill ${escapeHtml(statusClass(resident.status))}">${escapeHtml(resident.status)}</span></td><td><div class="staff-row-actions">${resident.status === "active" ? `<button class="button button-secondary" type="button" data-stay-edit="${escapeHtml(resident.id)}">Edit stay</button><button class="button button-danger" type="button" data-stay-end="${escapeHtml(resident.id)}">End stay</button>` : `<span class="muted-text">History retained</span>`}</div></td></tr>`;
       }).join("")}</tbody></table></div>
+      <div id="residentSearchEmpty" class="empty-state" hidden>No residents match these filters.</div><nav id="residentPagination" class="finance-pagination" aria-label="Resident pages"></nav>
     </section>` : `<section class="empty-state">No resident stays are recorded yet. Approved stay requests will appear here.</section>`;
+  if (residents.length) bindListingControls({
+    container: moduleContent,
+    rowSelector: "tbody tr[data-listing-search]",
+    searchSelector: "#residentSearch",
+    searchParam: "residentSearch",
+    pageParam: "residentPage",
+    paginationSelector: "#residentPagination",
+    countSelector: "#residentSearchCount",
+    emptySelector: "#residentSearchEmpty",
+    pageSize: 10,
+    filters: [
+      { selector: "#residentPropertyFilter", param: "residentProperty", datasetKey: "residentProperty", defaultValue: "all" },
+      { selector: "#residentStatusFilter", param: "residentStatus", datasetKey: "residentStatus", defaultValue: "all" }
+    ]
+  });
+  moduleContent.querySelectorAll("[data-stay-edit]").forEach(button => button.addEventListener("click", () => {
+    const stay = residents.find(item => item.id === button.dataset.stayEdit);
+    if (!stay) return;
+    const form = document.getElementById("residentStayEditForm");
+    const property = state.properties.find(item => item.id === stay.propertyId);
+    form.dataset.stayId = stay.id;
+    form.elements.name.value = stay.resident.name;
+    form.elements.phone.value = stay.resident.phone || "";
+    form.elements.room.value = stay.room;
+    form.elements.bed.value = stay.bed;
+    form.elements.planId.innerHTML = (property?.rates || []).map(rate => `<option value="${escapeHtml(rate.id)}" ${rate.id === stay.planId ? "selected" : ""}>${escapeHtml(rateLabel(rate))}</option>`).join("");
+    form.elements.contractedPrice.value = stay.contractedPrice;
+    form.elements.startDate.value = stay.startDate;
+    form.elements.nextDueDate.value = stay.nextDueDate;
+    document.getElementById("residentStayEditDialog").showModal();
+  }));
+  moduleContent.querySelectorAll("[data-stay-end]").forEach(button => button.addEventListener("click", async () => {
+    const stay = residents.find(item => item.id === button.dataset.stayEnd);
+    if (!stay || !(await confirmAction(`End ${stay.resident.name}'s stay? The stay and its payment history will remain in your records.`, {
+      title: "Vacate resident", confirmLabel: "End stay", destructive: true
+    }))) return;
+    button.disabled = true;
+    try {
+      await api(`/api/residents/${encodeURIComponent(stay.id)}/end`, { method: "POST", body: JSON.stringify({}) });
+      [state.properties, state.dashboard] = await Promise.all([api("/api/properties"), api("/api/dashboard")]);
+      configureWorkspace();
+      showToast("Stay ended. Historical records were retained.", "success");
+      await renderResidentsPage(moduleContent);
+    } catch (error) {
+      showToast(error.message, "error");
+      button.disabled = false;
+    }
+  }));
 }
 
 async function renderPayments(moduleContent) {
@@ -1339,12 +2136,20 @@ async function renderPayments(moduleContent) {
   state.residents = residents;
   const activeStays = residents.filter(resident => resident.status === "active");
   const today = new Date().toISOString().slice(0, 10);
+  const currentMonth = today.slice(0, 7);
+  const tenantNames = [...new Set(finance.payments.map(payment => payment.resident))].sort((a, b) => a.localeCompare(b));
+  const pageSize = 20;
+  let page = 1;
   moduleContent.innerHTML = `
     <section class="finance-workspace">
-      <div class="ticket-metrics">
+      <div class="ticket-metrics finance-metrics">
+        <article><span>Total collected</span><strong>${money(finance.summary.totalCollected)}</strong></article>
         <article><span>Collected this month</span><strong>${money(finance.summary.collectedThisMonth)}</strong></article>
         <article><span>Rent due this month</span><strong>${money(finance.summary.rentDueThisMonth)}</strong></article>
         <article><span>Deposits recorded</span><strong>${money(finance.summary.depositsHeld)}</strong></article>
+        <article><span>Pending transactions</span><strong>${money(finance.summary.pendingAmount)}</strong><small>${finance.summary.pendingPaymentCount} pending</small></article>
+        <article><span>Successful payments</span><strong>${finance.summary.successfulPaymentCount}</strong></article>
+        <article><span>Failed transactions</span><strong>${finance.summary.failedPaymentCount}</strong></article>
         <article><span>Expenses this month</span><strong>${money(finance.summary.expensesThisMonth)}</strong></article>
       </div>
       <div class="setup-columns finance-forms">
@@ -1373,18 +2178,98 @@ async function renderPayments(moduleContent) {
         </section>
       </div>
       <section class="setup-panel">
-        <div class="setup-panel-heading"><div><h2>Payment records</h2><p>Transactions recorded against resident stays.</p></div></div>
-        ${finance.payments.length ? `<div class="lead-table-wrap"><table class="lead-table"><thead><tr><th>DATE</th><th>RESIDENT</th><th>PROPERTY / ROOM</th><th>TYPE</th><th>REFERENCE</th><th>AMOUNT</th><th>STATUS</th></tr></thead><tbody>${finance.payments.map(payment => `<tr><td>${escapeHtml(validDateForDisplay(payment.date))}</td><td>${escapeHtml(payment.resident)}</td><td>${escapeHtml(payment.property)} · ${escapeHtml(payment.room)}</td><td>${escapeHtml(payment.type)}</td><td>${escapeHtml(payment.label)}</td><td>${money(payment.amount)}</td><td><span class="status-pill ${escapeHtml(statusClass(payment.status))}">${escapeHtml(payment.status)}</span></td></tr>`).join("")}</tbody></table></div>` : `<div class="empty-state">No payments have been recorded yet.</div>`}
+        <div class="setup-panel-heading"><div><h2>Payment records</h2><p>Search transactions, review statuses and access completed receipts. DEMO payments are simulated only.</p></div></div>
+        <div class="finance-filter-grid">
+          <label>Search<input id="paymentSearch" type="search" placeholder="Reference, resident or property"></label>
+          <label>Resident<select id="paymentTenantFilter"><option value="">All residents</option>${tenantNames.map(name => `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`).join("")}</select></label>
+          <label>Property<select id="paymentPropertyFilter"><option value="">All properties</option>${state.properties.map(property => `<option value="${escapeHtml(property.name)}">${escapeHtml(property.name)}</option>`).join("")}</select></label>
+          <label>Status<select id="paymentStatusFilter"><option value="">All statuses</option><option>Paid</option><option>Pending</option><option>Failed</option><option>Cancelled</option></select></label>
+          <label>From date<input id="paymentFromFilter" type="date"></label>
+          <label>To date<input id="paymentToFilter" type="date"></label>
+        </div>
+        <p id="paymentFilterCount" class="finance-filter-count"></p>
+        <div class="lead-table-wrap responsive-table" role="region" aria-label="Payment records" tabindex="0"><table class="lead-table payment-table"><thead><tr><th>DATE</th><th>RESIDENT</th><th>PROPERTY / ROOM</th><th>TYPE</th><th>REFERENCE</th><th>METHOD</th><th>AMOUNT</th><th>STATUS</th><th>ACTIONS</th></tr></thead><tbody id="paymentRows"></tbody></table></div>
+        <div id="paymentPagination" class="finance-pagination"></div>
+        <p class="service-desk-note">Completed DEMO records are immutable. Corrections to owner-recorded manual entries require a reason and are added to the audit history.</p>
+      </section>
+      <section class="setup-panel">
+        <div class="setup-panel-heading"><div><h2>Property collections this month</h2><p>Paid transactions grouped by property using recorded payment dates.</p></div></div>
+        <div class="finance-property-collections">${state.properties.map(property => {
+          const collected = finance.payments
+            .filter(payment => payment.propertyId === property.id && payment.status.toLowerCase() === "paid" && payment.date.slice(0, 7) === currentMonth)
+            .reduce((total, payment) => total + payment.amount, 0);
+          return `<article><span>${escapeHtml(property.name)}</span><strong>${money(collected)}</strong></article>`;
+        }).join("") || `<p class="empty-inline">No properties are available.</p>`}</div>
       </section>
       <section class="setup-panel">
         <div class="setup-panel-heading"><div><h2>Property expenses</h2><p>Expenses recorded for your organization.</p></div></div>
-        ${finance.expenses.length ? `<div class="lead-table-wrap"><table class="lead-table"><thead><tr><th>DATE</th><th>PROPERTY</th><th>CATEGORY</th><th>DESCRIPTION</th><th>AMOUNT</th></tr></thead><tbody>${finance.expenses.map(expense => `<tr><td>${escapeHtml(validDateForDisplay(expense.date))}</td><td>${escapeHtml(expense.property)}</td><td>${escapeHtml(expense.category)}</td><td>${escapeHtml(expense.description)}</td><td>${money(expense.amount)}</td></tr>`).join("")}</tbody></table></div>` : `<div class="empty-state">No expenses have been recorded yet.</div>`}
+        ${finance.expenses.length ? `<div class="lead-table-wrap responsive-table" role="region" aria-label="Expense records" tabindex="0"><table class="lead-table expense-table"><thead><tr><th>DATE</th><th>PROPERTY</th><th>CATEGORY</th><th>DESCRIPTION</th><th>AMOUNT</th><th>ACTIONS</th></tr></thead><tbody>${finance.expenses.map(expense => `<tr><td>${escapeHtml(validDateForDisplay(expense.date))}</td><td>${escapeHtml(expense.property)}</td><td>${escapeHtml(expense.category)}</td><td>${escapeHtml(expense.description)}</td><td>${money(expense.amount)}</td><td><button class="button button-secondary" type="button" data-expense-edit="${escapeHtml(expense.id)}">Correct record</button></td></tr>`).join("")}</tbody></table></div>` : `<div class="empty-state">No expenses have been recorded yet.</div>`}
+        <p class="service-desk-note">Expense history is retained; corrections update the existing record and cannot be deleted.</p>
       </section>
+      <dialog class="modal payment-detail-dialog" id="paymentDetailDialog">
+        <form method="dialog" class="modal-close-form"><button class="modal-close" aria-label="Close dialog">${iconMarkup("close", 16)}</button></form>
+        <p class="eyebrow">PAYMENT RECORD</p><h2>Transaction details</h2><div id="paymentDetailContent"></div>
+        <div class="form-actions"><button type="button" class="button button-secondary" id="closePaymentDetail">Close</button></div>
+      </dialog>
     </section>`;
+
+  const paymentRows = moduleContent.querySelector("#paymentRows");
+  function filteredPayments() {
+    const query = moduleContent.querySelector("#paymentSearch").value.trim().toLowerCase();
+    const resident = moduleContent.querySelector("#paymentTenantFilter").value;
+    const property = moduleContent.querySelector("#paymentPropertyFilter").value;
+    const status = moduleContent.querySelector("#paymentStatusFilter").value.toLowerCase();
+    const from = moduleContent.querySelector("#paymentFromFilter").value;
+    const to = moduleContent.querySelector("#paymentToFilter").value;
+    return finance.payments.filter(payment => {
+      const searchable = `${payment.transactionReference || ""} ${payment.label} ${payment.resident} ${payment.property} ${payment.room}`.toLowerCase();
+      return (!query || searchable.includes(query)) &&
+        (!resident || payment.resident === resident) &&
+        (!property || payment.property === property) &&
+        (!status || payment.status.toLowerCase() === status) &&
+        (!from || payment.date >= from) &&
+        (!to || payment.date <= to);
+    });
+  }
+  function renderPaymentRows() {
+    const matches = filteredPayments();
+    const pageCount = Math.max(1, Math.ceil(matches.length / pageSize));
+    page = Math.min(page, pageCount);
+    const visible = matches.slice((page - 1) * pageSize, page * pageSize);
+    moduleContent.querySelector("#paymentFilterCount").textContent = `${matches.length} transaction${matches.length === 1 ? "" : "s"} found`;
+    paymentRows.innerHTML = visible.length ? visible.map(payment => `<tr>
+      <td>${escapeHtml(validDateForDisplay(payment.date))}</td>
+      <td>${escapeHtml(payment.resident)}</td>
+      <td>${escapeHtml(payment.property)} · ${escapeHtml(payment.room)}</td>
+      <td>${escapeHtml(payment.type)}</td>
+      <td>${escapeHtml(payment.transactionReference || payment.label)}${payment.transactionReference && payment.label ? `<small>${escapeHtml(payment.label)}</small>` : ""}${payment.isDemo ? `<small class="demo-tag">DEMO / simulated</small>` : ""}</td>
+      <td>${escapeHtml(payment.paymentMethod || "manual")}</td>
+      <td>${money(payment.amount)}</td>
+      <td><span class="status-pill ${escapeHtml(statusClass(payment.status))}">${escapeHtml(payment.status)}</span></td>
+      <td class="payment-actions"><button class="button button-secondary" type="button" data-payment-details="${escapeHtml(payment.id)}">Details</button>
+        ${payment.status.toLowerCase() === "paid" ? `<a class="button button-secondary" href="/api/owner/payments/${encodeURIComponent(payment.id)}/receipt.pdf" download>Receipt</a>` : ""}
+        ${!payment.isDemo ? `<button class="button button-secondary" type="button" data-payment-edit="${escapeHtml(payment.id)}">Correct</button>` : ""}
+      </td>
+    </tr>`).join("") : `<tr><td colspan="9"><div class="empty-state">${finance.payments.length ? "No transactions match these filters." : "No payments have been recorded yet."}</div></td></tr>`;
+    moduleContent.querySelector("#paymentPagination").innerHTML = matches.length > pageSize
+      ? `<span>Page ${page} of ${pageCount}</span><button type="button" class="button button-secondary" data-finance-page="${page - 1}" ${page === 1 ? "disabled" : ""}>Previous</button><button type="button" class="button button-secondary" data-finance-page="${page + 1}" ${page === pageCount ? "disabled" : ""}>Next</button>`
+      : "";
+  }
+  renderPaymentRows();
+  moduleContent.querySelector(".finance-filter-grid").addEventListener("input", () => { page = 1; renderPaymentRows(); });
+  moduleContent.querySelector(".finance-filter-grid").addEventListener("change", () => { page = 1; renderPaymentRows(); });
+  moduleContent.querySelector("#paymentPagination").addEventListener("click", event => {
+    const button = event.target.closest("[data-finance-page]");
+    if (!button || button.disabled) return;
+    page = Number(button.dataset.financePage);
+    renderPaymentRows();
+  });
 
   const paymentForm = moduleContent.querySelector("#recordPaymentForm");
   if (paymentForm) paymentForm.addEventListener("submit", async event => {
     event.preventDefault();
+    const releaseSubmit = beginFormSubmit(paymentForm, "Saving payment…");
+    if (!releaseSubmit) return;
     const body = Object.fromEntries(new FormData(paymentForm).entries());
     body.amount = Number(body.amount);
     try {
@@ -1393,11 +2278,15 @@ async function renderPayments(moduleContent) {
       await renderPayments(moduleContent);
     } catch (error) {
       showToast(error.message);
+    } finally {
+      releaseSubmit();
     }
   });
   const expenseForm = moduleContent.querySelector("#recordExpenseForm");
   if (expenseForm) expenseForm.addEventListener("submit", async event => {
     event.preventDefault();
+    const releaseSubmit = beginFormSubmit(expenseForm, "Saving expense…");
+    if (!releaseSubmit) return;
     const body = Object.fromEntries(new FormData(expenseForm).entries());
     body.amount = Number(body.amount);
     try {
@@ -1406,8 +2295,63 @@ async function renderPayments(moduleContent) {
       await renderPayments(moduleContent);
     } catch (error) {
       showToast(error.message);
+    } finally {
+      releaseSubmit();
     }
   });
+  moduleContent.addEventListener("click", async event => {
+    const editButton = event.target.closest("[data-payment-edit]");
+    if (editButton) {
+      const payment = finance.payments.find(item => item.id === editButton.dataset.paymentEdit);
+      if (!payment || payment.isDemo) return;
+      const form = document.getElementById("paymentEditForm");
+      form.reset();
+      form.dataset.paymentId = payment.id;
+      form.elements.label.value = payment.label;
+      form.elements.date.value = payment.date;
+      form.elements.amount.value = payment.amount;
+      form.elements.status.value = payment.status;
+      form.elements.type.value = payment.type;
+      document.getElementById("paymentEditDialog").showModal();
+      return;
+    }
+    const detailButton = event.target.closest("[data-payment-details]");
+    if (!detailButton) return;
+    try {
+      const detail = await api(`/api/owner/payments/${encodeURIComponent(detailButton.dataset.paymentDetails)}`);
+      const payment = detail.payment;
+      moduleContent.querySelector("#paymentDetailContent").innerHTML = `
+        <dl class="payment-detail-list">
+          <div><dt>Resident</dt><dd>${escapeHtml(detail.resident.name)}</dd></div>
+          <div><dt>Property / room / bed</dt><dd>${escapeHtml(detail.property.name)} · ${escapeHtml(detail.stay.room)} · ${escapeHtml(detail.stay.bed)}</dd></div>
+          <div><dt>Amount / status</dt><dd>${money(payment.amount)} · ${escapeHtml(payment.status)}</dd></div>
+          <div><dt>Type / method</dt><dd>${escapeHtml(payment.type)} · ${escapeHtml(payment.paymentMethod)}</dd></div>
+          <div><dt>Date / billing period</dt><dd>${escapeHtml(validDateForDisplay(payment.date))} · ${escapeHtml(payment.billingPeriod || "Not associated")}</dd></div>
+          <div><dt>Transaction reference</dt><dd>${escapeHtml(payment.transactionReference || "Legacy owner-recorded payment")}</dd></div>
+          ${payment.gatewayReference ? `<div><dt>Gateway reference</dt><dd>${escapeHtml(payment.gatewayReference)}</dd></div>` : ""}
+          ${payment.failureReason ? `<div><dt>Failure detail</dt><dd>${escapeHtml(payment.failureReason)}</dd></div>` : ""}
+          ${payment.isDemo ? `<div class="payment-demo-callout"><dt>DEMO transaction</dt><dd>Simulated locally. No money was transferred. Completed demo transactions cannot be edited.</dd></div>` : ""}
+        </dl>
+        ${payment.status.toLowerCase() === "paid" ? `<a class="button button-primary" href="/api/owner/payments/${encodeURIComponent(payment.id)}/receipt.pdf" download>Download receipt PDF</a>` : ""}
+        <section class="payment-audit-list"><h3>Correction audit</h3>${detail.auditHistory.length ? detail.auditHistory.map(audit => `<article><strong>${escapeHtml(audit.reason)}</strong><small>${escapeHtml(audit.changedBy)} · ${escapeHtml(validDateForDisplay(audit.createdAt))}</small><p>${money(audit.oldAmount)} / ${escapeHtml(audit.oldStatus)} → ${money(audit.newAmount)} / ${escapeHtml(audit.newStatus)}</p></article>`).join("") : `<p class="empty-inline">No corrections recorded.</p>`}</section>`;
+      moduleContent.querySelector("#paymentDetailDialog").showModal();
+    } catch (error) {
+      showToast(error.message, "error");
+    }
+  });
+  moduleContent.querySelector("#closePaymentDetail").addEventListener("click", () => moduleContent.querySelector("#paymentDetailDialog").close());
+  moduleContent.querySelectorAll("[data-expense-edit]").forEach(button => button.addEventListener("click", () => {
+    const expense = finance.expenses.find(item => item.id === button.dataset.expenseEdit);
+    if (!expense) return;
+    const form = document.getElementById("expenseEditForm");
+    form.dataset.expenseId = expense.id;
+    form.elements.propertyId.innerHTML = state.properties.map(property => `<option value="${escapeHtml(property.id)}" ${property.id === expense.propertyId ? "selected" : ""}>${escapeHtml(property.name)}</option>`).join("");
+    form.elements.category.value = expense.category;
+    form.elements.description.value = expense.description;
+    form.elements.amount.value = expense.amount;
+    form.elements.date.value = expense.date;
+    document.getElementById("expenseEditDialog").showModal();
+  }));
 }
 
 async function renderGrowthCentre(moduleContent) {
@@ -1432,40 +2376,88 @@ async function renderGrowthCentre(moduleContent) {
 }
 
 async function renderAnalytics(moduleContent) {
-  const [finance, residents] = await Promise.all([api("/api/finance"), api("/api/residents")]);
-  const capacity = state.properties.reduce((total, property) => total + property.capacity, 0);
-  const occupied = state.properties.reduce((total, property) => total + property.occupied, 0);
-  const occupancy = capacity ? `${((occupied / capacity) * 100).toFixed(1)}%` : "0%";
-  const conversionRate = state.leads.length ? `${Math.round((state.leads.filter(lead => lead.status === "Booking").length / state.leads.length) * 100)}%` : "—";
-  const sources = [...new Set(state.leads.map(lead => lead.source))].map(source => ({
+  const locationParams = new URLSearchParams(window.location.search);
+  const dashboardParams = new URLSearchParams();
+  ["month", "year", "from", "to", "propertyId"].forEach(key => {
+    if (locationParams.has(key)) dashboardParams.set(key, locationParams.get(key));
+  });
+  const dashboard = await api(`/api/dashboard${dashboardParams.size ? `?${dashboardParams}` : ""}`);
+  state.dashboard = dashboard;
+  const years = Array.from(new Set([
+    ...Array.from({ length: 5 }, (_, index) => new Date().getFullYear() - index),
+    Number(dashboard.filters.year)
+  ])).sort((a, b) => b - a);
+  const scopedLeads = dashboard.filters.propertyId
+    ? state.leads.filter(lead => String(lead.propertyId) === dashboard.filters.propertyId)
+    : state.leads;
+  const conversionRate = scopedLeads.length ? `${Math.round((scopedLeads.filter(lead => lead.status === "Booking").length / scopedLeads.length) * 100)}%` : "—";
+  const sources = [...new Set(scopedLeads.map(lead => lead.source))].map(source => ({
     source,
-    count: state.leads.filter(lead => lead.source === source).length
+    count: scopedLeads.filter(lead => lead.source === source).length
   })).sort((a, b) => b.count - a.count);
   moduleContent.innerHTML = `
     <section class="analytics-workspace">
-      <div class="ticket-metrics"><article><span>Occupancy</span><strong>${occupancy}</strong></article><article><span>Collected this month</span><strong>${money(finance.summary.collectedThisMonth)}</strong></article><article><span>Expenses this month</span><strong>${money(finance.summary.expensesThisMonth)}</strong></article><article><span>Enquiry-to-booking</span><strong>${conversionRate}</strong></article></div>
+      <section class="setup-toolbar dashboard-filter-bar" aria-label="Analytics filters">
+        <label>Month<input id="analyticsMonth" type="month" value="${escapeHtml(dashboard.filters.month)}"></label>
+        <label>Year<select id="analyticsYear">${years.map(year => `<option value="${year}" ${year === Number(dashboard.filters.year) ? "selected" : ""}>${year}</option>`).join("")}</select></label>
+        <label>From date<input id="analyticsFrom" type="date" value="${escapeHtml(dashboard.filters.from || "")}"></label>
+        <label>To date<input id="analyticsTo" type="date" value="${escapeHtml(dashboard.filters.to || "")}"></label>
+        <label>Property<select id="analyticsProperty"><option value="">All properties</option>${state.properties.map(property => `<option value="${escapeHtml(property.id)}" ${String(property.id) === dashboard.filters.propertyId ? "selected" : ""}>${escapeHtml(property.name)}</option>`).join("")}</select></label>
+        <span class="setup-hint">Date, property and payment totals are sourced from your records.</span>
+      </section>
+      <div class="ticket-metrics">
+        <article><span>Current occupancy</span><strong>${escapeHtml(dashboard.summary.occupancyRate)}</strong></article>
+        <article><span>Rent collected · ${escapeHtml(dashboard.filters.month)}</span><strong>${money(dashboard.summary.rentCollected)}</strong></article>
+        <article><span>Outstanding rent</span><strong>${money(dashboard.summary.outstandingRent)}</strong></article>
+        <article><span>Expenses · ${escapeHtml(dashboard.filters.month)}</span><strong>${money(dashboard.summary.expenses)}</strong></article>
+        <article><span>Net rent after recorded expenses</span><strong>${money(dashboard.summary.netRentAfterExpenses)}</strong></article>
+        <article><span>Enquiry-to-booking</span><strong>${conversionRate}</strong></article>
+      </div>
       <div class="setup-columns">
-        <section class="setup-panel"><div class="setup-panel-heading"><div><h2>Rent collections</h2><p>Paid rent recorded for the last six months.</p></div></div><div class="collection-total"><strong>${money(finance.summary.collectedThisMonth)}</strong><small>Recorded this month</small></div><div class="chart-wrap" id="analyticsCollectionChart" role="img" aria-label="Recorded rent collections over six months"></div></section>
-        <section class="setup-panel"><div class="setup-panel-heading"><div><h2>Occupancy by property</h2><p>Active stays compared with capacity.</p></div></div>${state.properties.length ? state.properties.map(property => {
-          const percent = property.capacity ? Math.round(property.occupied / property.capacity * 100) : 0;
-          return `<div class="analytics-row"><span><strong>${escapeHtml(property.name)}</strong><small>${property.occupied} / ${property.capacity} beds · ${percent}%</small></span><span class="mini-progress"><span style="width:${percent}%"></span></span></div>`;
-        }).join("") : `<div class="empty-state">No property capacity data yet.</div>`}</section>
+        <section class="setup-panel"><div class="setup-panel-heading"><div><h2>Monthly rent collection</h2><p>Paid rent recorded by month in ${escapeHtml(dashboard.filters.year)}.</p></div></div><div class="chart-wrap" id="analyticsCollectionChart" role="img" aria-label="Recorded rent collections by month"></div></section>
+        <section class="setup-panel"><div class="setup-panel-heading"><div><h2>Monthly expenses</h2><p>Expenses recorded by month in ${escapeHtml(dashboard.filters.year)}.</p></div></div><div class="chart-wrap" id="analyticsExpenseChart" role="img" aria-label="Recorded expenses by month"></div></section>
+      </div>
+      <div class="setup-columns">
+        <section class="setup-panel"><div class="setup-panel-heading"><div><h2>Occupancy by property</h2><p>Active stays compared with configured capacity.</p></div></div>${dashboard.analytics.propertyPerformance.length ? dashboard.analytics.propertyPerformance.map(property => `<div class="analytics-row"><span><strong>${escapeHtml(property.name)}</strong><small>${property.occupiedBeds} / ${property.totalBeds} beds · ${property.occupancy}%</small></span><span class="mini-progress"><span style="width:${property.occupancy}%"></span></span></div>`).join("") : `<div class="empty-state">No property capacity data yet.</div>`}</section>
+        <section class="setup-panel"><div class="setup-panel-heading"><div><h2>Outstanding rent by property</h2><p>Current unpaid contracted rent for the selected due month only.</p></div></div><div class="chart-wrap" id="analyticsOutstandingChart" role="img" aria-label="Outstanding rent by property"></div></section>
       </div>
       <div class="setup-columns">
         <section class="setup-panel"><div class="setup-panel-heading"><div><h2>Enquiries by source</h2><p>Channels represented in your actual lead records.</p></div></div>${sources.length ? sources.map(item => `<div class="analytics-row"><span>${escapeHtml(item.source)}</span><strong>${item.count}</strong></div>`).join("") : `<div class="empty-state">No enquiry source data yet.</div>`}</section>
-        <section class="setup-panel"><div class="setup-panel-heading"><div><h2>Resident stays</h2><p>Current and historical stay records.</p></div></div><div class="analytics-row"><span>Active</span><strong>${residents.filter(resident => resident.status === "active").length}</strong></div><div class="analytics-row"><span>Ended</span><strong>${residents.filter(resident => resident.status !== "active").length}</strong></div></section>
+        <section class="setup-panel"><div class="setup-panel-heading"><div><h2>Tenant stays</h2><p>Current stay counts from the selected portfolio.</p></div></div><div class="analytics-row"><span>Active tenants</span><strong>${dashboard.summary.activeTenants}</strong></div><div class="analytics-row"><span>Checkout schedule</span><strong>Not tracked</strong></div></section>
       </div>
+      <section class="setup-panel"><div class="setup-panel-heading"><div><h2>Tenant payment summaries</h2><p>Active stays and rent paid or due in ${escapeHtml(dashboard.filters.month)}.</p></div></div>
+        ${dashboard.analytics.tenantPayments.length ? dashboard.analytics.tenantPayments.map(tenant => `<div class="analytics-row"><span><strong>${escapeHtml(tenant.name)}</strong><small>${escapeHtml(tenant.property)} · Room ${escapeHtml(tenant.room)} · Due ${escapeHtml(validDateForDisplay(tenant.nextDueDate))}</small></span><span class="dashboard-property-values"><strong>${money(tenant.collected)} paid</strong><small>${money(tenant.outstanding)} due</small></span></div>`).join("") : `<div class="empty-state">No active tenant stays are recorded.</div>`}
+      </section>
+      <p class="dashboard-coverage-note">Historical occupancy snapshots, checkout dates and prior rent balances are not tracked. Net rent is recorded rent minus recorded expenses, not full accounting profit.</p>
     </section>`;
-  const months = Array.from({ length: 6 }, (_, index) => {
-    const date = new Date();
-    date.setDate(1);
-    date.setMonth(date.getMonth() - (5 - index));
-    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
+  renderChart(dashboard.analytics.monthly.map(period => period.rent), dashboard.analytics.monthly.map(period => period.label), "analyticsCollectionChart");
+  renderChart(dashboard.analytics.monthly.map(period => period.expenses), dashboard.analytics.monthly.map(period => period.label), "analyticsExpenseChart");
+  renderChart(dashboard.analytics.propertyPerformance.map(property => property.outstandingRent), dashboard.analytics.propertyPerformance.map(property => property.name), "analyticsOutstandingChart");
+  const monthInput = moduleContent.querySelector("#analyticsMonth");
+  const yearSelect = moduleContent.querySelector("#analyticsYear");
+  const reload = () => {
+    const selectedMonth = monthInput.value || dashboard.filters.month;
+    const selectedYear = Number(yearSelect.value);
+    const query = new URLSearchParams({ month: `${selectedYear}-${selectedMonth.slice(5, 7)}`, year: String(selectedYear) });
+    for (const [key, selector] of [["from", "#analyticsFrom"], ["to", "#analyticsTo"], ["propertyId", "#analyticsProperty"]]) {
+      const value = moduleContent.querySelector(selector).value;
+      if (value) query.set(key, value);
+    }
+    const nextUrl = new URL(window.location.href);
+    for (const key of ["month", "year", "from", "to", "propertyId"]) nextUrl.searchParams.delete(key);
+    query.forEach((value, key) => nextUrl.searchParams.set(key, value));
+    history.replaceState({ page: "Analytics" }, "", `${nextUrl.pathname}${nextUrl.search}${nextUrl.hash}`);
+    renderAnalytics(moduleContent).catch(error => showToast(error.message, "error"));
+  };
+  monthInput.addEventListener("change", () => {
+    if (monthInput.value) yearSelect.value = monthInput.value.slice(0, 4);
+    reload();
   });
-  const collections = months.map(month => finance.payments
-    .filter(payment => payment.type === "rent" && payment.status.toLowerCase() === "paid" && payment.date.slice(0, 7) === month)
-    .reduce((total, payment) => total + payment.amount, 0));
-  renderChart(collections, state.dashboard.collectionLabels, "analyticsCollectionChart");
+  yearSelect.addEventListener("change", () => {
+    monthInput.value = `${yearSelect.value}-${monthInput.value.slice(5, 7) || dashboard.filters.month.slice(5, 7)}`;
+    reload();
+  });
+  moduleContent.querySelectorAll("#analyticsFrom, #analyticsTo, #analyticsProperty").forEach(control => control.addEventListener("change", reload));
 }
 
 async function renderModule(page) {
@@ -1484,14 +2476,61 @@ async function renderModule(page) {
   if (page === "Analytics") return renderAnalytics(moduleContent);
 }
 
+function setBreadcrumb(detailName = null) {
+  const breadcrumbCurrent = document.getElementById("breadcrumbCurrent");
+  const breadcrumbDetail = document.getElementById("breadcrumbDetail");
+  const breadcrumbDetailSeparator = document.getElementById("breadcrumbDetailSeparator");
+  const breadcrumbBack = document.getElementById("breadcrumbBack");
+  if (breadcrumbCurrent) breadcrumbCurrent.textContent = state.page;
+  if (breadcrumbDetail) {
+    breadcrumbDetail.textContent = detailName || "";
+    breadcrumbDetail.classList.toggle("hidden", !detailName);
+  }
+  if (breadcrumbDetailSeparator) breadcrumbDetailSeparator.classList.toggle("hidden", !detailName);
+  if (breadcrumbBack) {
+    breadcrumbBack.classList.toggle("hidden", state.page === "Overview" && !detailName);
+  }
+  state.routeDetail = detailName;
+}
+
+function setMobileNavigationOpen(open, { restoreFocus = false } = {}) {
+  const sidebar = document.getElementById("sidebar");
+  const scrim = document.getElementById("sidebarScrim");
+  const menuButton = document.getElementById("menuButton");
+  const mobileViewport = window.matchMedia("(max-width: 840px)").matches;
+  const shouldOpen = open && mobileViewport;
+  sidebar.classList.toggle("open", shouldOpen);
+  scrim.classList.toggle("show", shouldOpen);
+  sidebar.inert = mobileViewport && !shouldOpen;
+  sidebar.setAttribute("aria-hidden", String(mobileViewport && !shouldOpen));
+  menuButton.setAttribute("aria-expanded", String(shouldOpen));
+  menuButton.setAttribute("aria-label", shouldOpen ? "Close menu" : "Open menu");
+  if (shouldOpen) sidebar.querySelector(".nav-link:not(:disabled)")?.focus();
+  else if (restoreFocus && mobileViewport) menuButton.focus();
+}
+
+function syncMobileNavigation() {
+  const sidebar = document.getElementById("sidebar");
+  if (!window.matchMedia("(max-width: 840px)").matches || !sidebar.classList.contains("open")) {
+    setMobileNavigationOpen(false);
+  }
+}
+
 function setPage(page, { historyMode = "push" } = {}) {
   const allowedPages = allowedWorkspacePages();
   if (!allowedPages.includes(page)) return;
   state.page = page;
+  setBreadcrumb(null);
+  if (page !== "Find a PG") state.publicProperty = null;
   if (historyMode !== "none") {
     const url = new URL(window.location.href);
     url.searchParams.delete("auth");
     url.searchParams.set("page", page);
+    if (page !== "Find a PG") {
+      url.searchParams.delete("property");
+      url.searchParams.delete("q");
+      url.searchParams.delete("city");
+    }
     history[historyMode === "replace" ? "replaceState" : "pushState"]({ page }, "", `${url.pathname}${url.search}${url.hash}`);
   }
   document.querySelectorAll("[data-page]").forEach(button => {
@@ -1509,28 +2548,34 @@ function setPage(page, { historyMode = "push" } = {}) {
       : pageDescriptions[page] || [page, ""];
     const primaryAction = page === "Properties" && state.user.role === "owner"
       ? `<div class="heading-actions"><button class="button button-primary" id="modulePrimaryAction">${iconMarkup("plus", 15)} Add a property</button></div>`
-      : ["Rates & notices", "Find a PG", "Resident app", "Operations", "Staff workspace", "Platform admin"].includes(page) ? "" :
-        `<div class="heading-actions"><button class="button button-primary" id="modulePrimaryAction">${iconMarkup("plus", 15)} ${page === "Bookings & leads" ? "Add enquiry" : "Get started"}</button></div>`;
+      : page === "Bookings & leads" && state.user.role === "owner"
+        ? `<div class="heading-actions"><button class="button button-primary" id="modulePrimaryAction">${iconMarkup("plus", 15)} Add enquiry</button></div>`
+        : page === "Payments" && state.user.role === "owner"
+          ? `<div class="heading-actions"><button class="button button-primary" id="modulePrimaryAction">${iconMarkup("plus", 15)} Record payment</button></div>`
+          : "";
     const organizationName = state.dashboard?.organizationName || state.properties[0]?.name || state.user.organizationName || state.user.fullName;
     const pendingBanner = state.user.role === "owner" && state.user.status === "pending_review"
       ? `<div class="owner-review-banner">Your owner account is awaiting platform review. You can prepare private PG drafts; publishing and staff invitations are available after approval.</div>`
       : "";
     content.innerHTML = `<section class="page-heading"><div><p class="eyebrow"><span class="live-dot"></span> ${escapeHtml(organizationName.toUpperCase())}</p><h1>${escapeHtml(title)}</h1><p class="heading-subtitle">${escapeHtml(description)}</p></div>${primaryAction}</section>${pendingBanner}<div id="moduleContent"><section class="module-view loading-view"><h2>Loading ${escapeHtml(title.toLowerCase())}…</h2></section></div>`;
     renderModule(page).catch(error => {
-      const moduleContent = document.getElementById("moduleContent");
-      if (state.page === page && moduleContent) moduleContent.innerHTML = `<section class="module-view"><h2>Couldn’t load this workspace</h2><p>${escapeHtml(error.message)}</p></section>`;
+      showModuleError(page, error);
     });
     const primaryButton = document.getElementById("modulePrimaryAction");
     if (primaryButton) primaryButton.addEventListener("click", () => {
       if (page === "Bookings & leads") openLeadModal();
       else if (page === "Properties") document.getElementById("createPropertyModal").showModal();
-      else showToast(`${page} workspace is ready to configure.`);
+      else if (page === "Payments") {
+        const form = document.getElementById("recordPaymentForm");
+        form?.scrollIntoView({ behavior: "smooth", block: "center" });
+        form?.querySelector("select")?.focus();
+      }
     });
   }
   document.querySelectorAll(".nav-link").forEach(button => button.classList.toggle("active", button.dataset.page === page));
   document.querySelectorAll(".mobile-nav-link").forEach(button => button.classList.toggle("active", button.dataset.page === page));
-  document.getElementById("sidebar").classList.remove("open");
-  document.getElementById("sidebarScrim").classList.remove("show");
+  if (page !== "Find a PG") setBreadcrumb(null);
+  setMobileNavigationOpen(false, { restoreFocus: document.getElementById("sidebar").classList.contains("open") });
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
@@ -1538,10 +2583,26 @@ function openLeadModal() {
   document.getElementById("leadModal").showModal();
 }
 
+function showModuleError(page, error) {
+  const moduleContent = document.getElementById("moduleContent");
+  if (state.page !== page || !moduleContent) return;
+  moduleContent.innerHTML = `<section class="module-view error-state" role="alert"><h2>Couldn’t load this workspace</h2><p>${escapeHtml(error.message)}</p><button class="button button-secondary" type="button" id="retryModule">Try again ${iconMarkup("arrow-right", 14)}</button></section>`;
+  moduleContent.querySelector("#retryModule").addEventListener("click", async event => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    moduleContent.innerHTML = `<section class="module-view loading-view"><h2>Loading ${escapeHtml(page.toLowerCase())}…</h2></section>`;
+    try {
+      await renderModule(page);
+    } catch (retryError) {
+      showModuleError(page, retryError);
+    }
+  });
+}
+
 function bindDashboardActions() {
   document.getElementById("addLeadButton").addEventListener("click", openLeadModal);
   document.getElementById("sharePageButton").addEventListener("click", async () => {
-    const property = state.properties.find(item => item.published);
+    const property = state.properties.find(item => item.active && item.published);
     if (!property) {
       showToast("Publish a PG listing before sharing it.");
       return;
@@ -1622,9 +2683,16 @@ function configureWorkspace() {
 function bindAppEvents() {
   if (state.appEventsBound) return;
   state.appEventsBound = true;
+  bindPasswordToggles(document.getElementById("changePasswordDialog"));
+  document.querySelector(".sidebar .brand")?.addEventListener("click", event => {
+    event.preventDefault();
+    setPage("Overview");
+  });
   document.getElementById("leadForm").addEventListener("submit", async event => {
     event.preventDefault();
     const form = event.currentTarget;
+    const releaseSubmit = beginFormSubmit(form, "Saving enquiry…");
+    if (!releaseSubmit) return;
     const payload = Object.fromEntries(new FormData(form).entries());
     payload.propertyId = payload.property;
     try {
@@ -1636,12 +2704,16 @@ function bindAppEvents() {
       showToast("Enquiry saved — your next follow-up starts here.");
     } catch (error) {
       showToast(error.message);
+    } finally {
+      releaseSubmit();
     }
   });
   document.getElementById("cancelLead").addEventListener("click", () => document.getElementById("leadModal").close());
   document.getElementById("serviceRequestForm").addEventListener("submit", async event => {
     event.preventDefault();
     const form = event.currentTarget;
+    const releaseSubmit = beginFormSubmit(form, "Sending request…");
+    if (!releaseSubmit) return;
     const body = Object.fromEntries(new FormData(form).entries());
     body.accessPermission = form.elements.accessPermission.checked;
     try {
@@ -1652,12 +2724,16 @@ function bindAppEvents() {
       if (state.page === "Resident app") await renderResidentPortal(document.getElementById("moduleContent"));
     } catch (error) {
       showToast(error.message);
+    } finally {
+      releaseSubmit();
     }
   });
   document.getElementById("cancelServiceRequest").addEventListener("click", () => document.getElementById("serviceRequestModal").close());
   document.getElementById("createPropertyForm").addEventListener("submit", async event => {
     event.preventDefault();
     const form = event.currentTarget;
+    const releaseSubmit = beginFormSubmit(form, "Creating property…");
+    if (!releaseSubmit) return;
     const payload = Object.fromEntries(new FormData(form).entries());
     payload.capacity = Number(payload.capacity);
     try {
@@ -1673,9 +2749,68 @@ function bindAppEvents() {
       setPage("Rates & notices");
     } catch (error) {
       showToast(error.message);
+    } finally {
+      releaseSubmit();
     }
   });
   document.getElementById("cancelProperty").addEventListener("click", () => document.getElementById("createPropertyModal").close());
+  document.getElementById("cancelResidentStayEdit").addEventListener("click", () => document.getElementById("residentStayEditDialog").close());
+  document.getElementById("residentStayEditForm").addEventListener("submit", async event => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const releaseSubmit = beginFormSubmit(form, "Saving stay…");
+    if (!releaseSubmit) return;
+    const body = Object.fromEntries(new FormData(form).entries());
+    body.contractedPrice = Number(body.contractedPrice);
+    try {
+      await api(`/api/residents/${encodeURIComponent(form.dataset.stayId)}`, { method: "PATCH", body: JSON.stringify(body) });
+      document.getElementById("residentStayEditDialog").close();
+      showToast("Resident stay updated.", "success");
+      await renderResidentsPage(document.getElementById("moduleContent"));
+    } catch (error) {
+      showToast(error.message, "error");
+    } finally {
+      releaseSubmit();
+    }
+  });
+  document.getElementById("cancelPaymentEdit").addEventListener("click", () => document.getElementById("paymentEditDialog").close());
+  document.getElementById("paymentEditForm").addEventListener("submit", async event => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const releaseSubmit = beginFormSubmit(form, "Saving correction…");
+    if (!releaseSubmit) return;
+    const body = Object.fromEntries(new FormData(form).entries());
+    body.amount = Number(body.amount);
+    try {
+      await api(`/api/payments/${encodeURIComponent(form.dataset.paymentId)}`, { method: "PATCH", body: JSON.stringify(body) });
+      document.getElementById("paymentEditDialog").close();
+      showToast("Payment correction saved; history retained.", "success");
+      await renderPayments(document.getElementById("moduleContent"));
+    } catch (error) {
+      showToast(error.message, "error");
+    } finally {
+      releaseSubmit();
+    }
+  });
+  document.getElementById("cancelExpenseEdit").addEventListener("click", () => document.getElementById("expenseEditDialog").close());
+  document.getElementById("expenseEditForm").addEventListener("submit", async event => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const releaseSubmit = beginFormSubmit(form, "Saving correction…");
+    if (!releaseSubmit) return;
+    const body = Object.fromEntries(new FormData(form).entries());
+    body.amount = Number(body.amount);
+    try {
+      await api(`/api/expenses/${encodeURIComponent(form.dataset.expenseId)}`, { method: "PATCH", body: JSON.stringify(body) });
+      document.getElementById("expenseEditDialog").close();
+      showToast("Expense correction saved; history retained.", "success");
+      await renderPayments(document.getElementById("moduleContent"));
+    } catch (error) {
+      showToast(error.message, "error");
+    } finally {
+      releaseSubmit();
+    }
+  });
   document.getElementById("leadRows").addEventListener("click", async event => {
     const button = event.target.closest("[data-lead-id]");
     if (!button) return;
@@ -1700,13 +2835,19 @@ function bindAppEvents() {
     const target = event.target.closest("[data-page]");
     if (target) setPage(target.dataset.page);
   });
+  syncMobileNavigation();
+  window.addEventListener("resize", syncMobileNavigation);
   document.getElementById("menuButton").addEventListener("click", () => {
-    document.getElementById("sidebar").classList.add("open");
-    document.getElementById("sidebarScrim").classList.add("show");
+    const open = !document.getElementById("sidebar").classList.contains("open");
+    setMobileNavigationOpen(open, { restoreFocus: !open });
   });
   document.getElementById("sidebarScrim").addEventListener("click", () => {
-    document.getElementById("sidebar").classList.remove("open");
-    document.getElementById("sidebarScrim").classList.remove("show");
+    setMobileNavigationOpen(false, { restoreFocus: true });
+  });
+  document.addEventListener("keydown", event => {
+    if (event.key === "Escape" && document.getElementById("sidebar").classList.contains("open")) {
+      setMobileNavigationOpen(false, { restoreFocus: true });
+    }
   });
   document.getElementById("helpButton").addEventListener("click", () => showToast("Our onboarding team is here to help."));
   const openAccount = () => document.getElementById("accountDialog").showModal();
@@ -1745,6 +2886,7 @@ function bindAppEvents() {
       submit.disabled = false;
     }
   });
+  document.getElementById("closeStaffProfile").addEventListener("click", () => document.getElementById("staffProfileDialog").close());
   document.getElementById("cancelStaffEdit").addEventListener("click", () => document.getElementById("staffEditDialog").close());
   document.getElementById("staffEditForm").addEventListener("submit", async event => {
     event.preventDefault();
@@ -1813,9 +2955,15 @@ async function loadWorkspace() {
   state.leads = [];
   state.properties = [];
   if (state.user.role === "owner") {
+    const locationParams = new URLSearchParams(window.location.search);
+    const dashboardParams = new URLSearchParams();
+    ["month", "year", "from", "to", "propertyId"].forEach(key => {
+      if (locationParams.has(key)) dashboardParams.set(key, locationParams.get(key));
+    });
+    const dashboardUrl = `/api/dashboard${dashboardParams.size ? `?${dashboardParams}` : ""}`;
     const requests = state.user.status === "active"
-      ? [api("/api/dashboard"), api("/api/leads"), api("/api/properties")]
-      : [api("/api/dashboard"), Promise.resolve([]), api("/api/properties")];
+      ? [api(dashboardUrl), api("/api/leads"), api("/api/properties")]
+      : [api(dashboardUrl), Promise.resolve([]), api("/api/properties")];
     [state.dashboard, state.leads, state.properties] = await Promise.all(requests);
     document.querySelector("#leadForm select[name='property']").innerHTML = state.properties.map(property => `<option value="${escapeHtml(property.id)}">${escapeHtml(property.name)}</option>`).join("");
   }
@@ -1868,6 +3016,42 @@ async function loadApp() {
 
 document.addEventListener("DOMContentLoaded", () => {
   hydrateLucideIcons();
+  document.getElementById("breadcrumbBack")?.addEventListener("click", () => {
+    if (state.routeDetail) {
+      state.publicProperty = null;
+      const routeUrl = new URL(window.location.href);
+      routeUrl.searchParams.delete("property");
+      history.pushState({ page: "Find a PG" }, "", `${routeUrl.pathname}${routeUrl.search}${routeUrl.hash}`);
+      setBreadcrumb(null);
+      renderFindPG(document.getElementById("moduleContent")).catch(error => showToast(error.message, "error"));
+    } else if (window.history.length > 1) {
+      window.history.back();
+    }
+  });
+  window.addEventListener("popstate", () => {
+    if (window.location.pathname === "/staff/activate") {
+      showStaffActivationPage(new URLSearchParams(window.location.search).get("token") || "");
+    } else if (window.location.pathname === "/password-reset") {
+      showPasswordResetScreen(new URLSearchParams(window.location.search).get("token") || "");
+    } else if (state.user) {
+      const requestedPage = new URLSearchParams(window.location.search).get("page");
+      const allowedPages = allowedWorkspacePages();
+      const fallbackPage = allowedPages.includes(state.page) ? state.page : allowedPages[0];
+      const nextPage = allowedPages.includes(requestedPage) ? requestedPage : fallbackPage;
+      if (nextPage !== "Find a PG") state.publicProperty = null;
+      if (requestedPage !== nextPage) {
+        const routeUrl = new URL(window.location.href);
+        if (nextPage === "Overview") routeUrl.searchParams.delete("page");
+        else routeUrl.searchParams.set("page", nextPage);
+        history.replaceState({ page: nextPage }, "", `${routeUrl.pathname}${routeUrl.search}${routeUrl.hash}`);
+      }
+      setPage(nextPage, { historyMode: "none" });
+    } else if (new URLSearchParams(window.location.search).get("auth") === "forgot") {
+      showForgotPasswordScreen();
+    } else {
+      showAuthScreen("login", "resident");
+    }
+  });
   if (window.location.pathname === "/staff/activate") {
     showStaffActivationPage(new URLSearchParams(window.location.search).get("token") || "");
     return;
@@ -1876,19 +3060,5 @@ document.addEventListener("DOMContentLoaded", () => {
     showPasswordResetScreen(new URLSearchParams(window.location.search).get("token") || "");
     return;
   }
-  window.addEventListener("popstate", () => {
-    if (window.location.pathname === "/password-reset") {
-      showPasswordResetScreen(new URLSearchParams(window.location.search).get("token") || "");
-    } else if (state.user) {
-      const requestedPage = new URLSearchParams(window.location.search).get("page");
-      const allowedPages = allowedWorkspacePages();
-      const fallbackPage = allowedPages.includes(state.page) ? state.page : allowedPages[0];
-      setPage(allowedPages.includes(requestedPage) ? requestedPage : fallbackPage, { historyMode: "none" });
-    } else if (new URLSearchParams(window.location.search).get("auth") === "forgot") {
-      showForgotPasswordScreen();
-    } else {
-      showAuthScreen("login", "resident");
-    }
-  });
   loadApp();
 });

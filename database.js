@@ -1,5 +1,6 @@
 const fs = require("node:fs");
 const path = require("node:path");
+const { randomUUID } = require("node:crypto");
 const mysql = require("mysql2/promise");
 require("dotenv").config({ path: path.join(__dirname, ".env") });
 
@@ -264,7 +265,8 @@ async function loadBusiness(options = {}) {
   } else {
     [propertyRows] = await pool.query(
       `SELECT properties.*,
-        (SELECT COUNT(*) FROM stays WHERE stays.property_id = properties.id AND stays.status = 'active') AS active_occupancy
+        (SELECT COUNT(*) FROM stays WHERE stays.property_id = properties.id AND stays.status = 'active') AS active_occupancy,
+        (SELECT users.status FROM users WHERE users.organization_id = properties.organization_id AND users.role = 'owner' LIMIT 1) AS owner_status
        FROM properties ORDER BY display_order, id`
     );
   }
@@ -314,7 +316,11 @@ async function loadBusiness(options = {}) {
     if (!paymentsByStay.has(row.stay_id)) paymentsByStay.set(row.stay_id, []);
     paymentsByStay.get(row.stay_id).push({
       id: row.id, label: row.label, date: row.payment_date, amount: Number(row.amount),
-      status: row.status, type: row.payment_type, recordedBy: row.recorded_by
+      status: row.status, type: row.payment_type, recordedBy: row.recorded_by,
+      transactionReference: row.transaction_reference, paymentMethod: row.payment_method || "manual",
+      billingPeriod: row.billing_period, gatewayReference: row.gateway_reference,
+      failureReason: row.failure_reason, isDemo: Boolean(row.is_demo),
+      createdAt: isoDateTime(row.created_at), updatedAt: isoDateTime(row.updated_at)
     });
   }
   const updatesByTicket = new Map();
@@ -327,7 +333,8 @@ async function loadBusiness(options = {}) {
   }
   const properties = propertyRows.map(row => ({
     id: row.id, organizationId: row.organization_id, slug: row.slug, name: row.name, location: row.location, city: row.city, description: row.description,
-    occupied: Number(row.active_occupancy), capacity: Number(row.capacity), image: row.image, published: Boolean(row.published),
+    occupied: Number(row.active_occupancy), capacity: Number(row.capacity), image: row.image, published: Boolean(row.published), active: Boolean(row.is_active),
+    archived: Boolean(row.archived_at), ownerActive: row.owner_status === "active",
     amenities: amenityRows.filter(item => item.property_id === row.id).map(item => item.amenity),
     houseRules: ruleRows.filter(item => item.property_id === row.id).map(item => item.rule_text),
     rates: rateRows.filter(item => item.property_id === row.id).map(rate => ({
@@ -458,7 +465,7 @@ async function findAuthUserById(userId) {
 async function createAuthSession(session) {
   await pool.execute(
     `INSERT INTO auth_sessions (id, user_id, token_hash, csrf_token, created_at, expires_at, last_seen_at, user_agent)
-     VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP(3), ?, CURRENT_TIMESTAMP(3), ?)`,
+     VALUES (?, ?, ?, ?, UTC_TIMESTAMP(3), ?, UTC_TIMESTAMP(3), ?)`,
     [session.id, session.userId, session.tokenHash, session.csrfToken, session.expiresAt, session.userAgent]
   );
 }
@@ -467,7 +474,7 @@ async function findAuthSession(tokenHash) {
   const [rows] = await pool.execute(
     `${authUserSelect.replace("SELECT users.*", "SELECT users.*, auth_sessions.csrf_token")}
      JOIN auth_sessions ON auth_sessions.user_id = users.id
-     WHERE auth_sessions.token_hash = ? AND auth_sessions.expires_at > CURRENT_TIMESTAMP(3)
+     WHERE auth_sessions.token_hash = ? AND auth_sessions.expires_at > UTC_TIMESTAMP(3)
      LIMIT 1`,
     [tokenHash]
   );
@@ -488,12 +495,12 @@ async function createPasswordResetToken(input) {
     if (!users.length) return null;
     const user = users[0];
     await connection.execute(
-      "UPDATE password_reset_tokens SET used_at = CURRENT_TIMESTAMP(3) WHERE user_id = ? AND used_at IS NULL",
+      "UPDATE password_reset_tokens SET used_at = UTC_TIMESTAMP(3) WHERE user_id = ? AND used_at IS NULL",
       [user.id]
     );
     await connection.execute(
       `INSERT INTO password_reset_tokens (id, user_id, token_hash, created_at, expires_at)
-       VALUES (?, ?, ?, CURRENT_TIMESTAMP(3), ?)`,
+       VALUES (?, ?, ?, UTC_TIMESTAMP(3), ?)`,
       [input.id, user.id, input.tokenHash, input.expiresAt]
     );
     return { userId: user.id, email: user.email };
@@ -503,7 +510,7 @@ async function createPasswordResetToken(input) {
 async function getPasswordResetToken(tokenHash) {
   const [rows] = await pool.execute(
     `SELECT id, expires_at FROM password_reset_tokens
-     WHERE token_hash = ? AND used_at IS NULL AND expires_at > CURRENT_TIMESTAMP(3)
+     WHERE token_hash = ? AND used_at IS NULL AND expires_at > UTC_TIMESTAMP(3)
      LIMIT 1`,
     [tokenHash]
   );
@@ -514,7 +521,7 @@ async function resetPasswordWithToken(input) {
   return transaction(async connection => {
     const [rows] = await connection.execute(
       `SELECT id, user_id FROM password_reset_tokens
-       WHERE token_hash = ? AND used_at IS NULL AND expires_at > CURRENT_TIMESTAMP(3)
+       WHERE token_hash = ? AND used_at IS NULL AND expires_at > UTC_TIMESTAMP(3)
        LIMIT 1 FOR UPDATE`,
       [input.tokenHash]
     );
@@ -525,11 +532,11 @@ async function resetPasswordWithToken(input) {
     }
     const reset = rows[0];
     await connection.execute(
-      "UPDATE users SET password_hash = ?, updated_at = CURRENT_TIMESTAMP(3) WHERE id = ?",
+      "UPDATE users SET password_hash = ?, updated_at = UTC_TIMESTAMP(3) WHERE id = ?",
       [input.passwordHash, reset.user_id]
     );
     await connection.execute(
-      "UPDATE password_reset_tokens SET used_at = CURRENT_TIMESTAMP(3) WHERE user_id = ? AND used_at IS NULL",
+      "UPDATE password_reset_tokens SET used_at = UTC_TIMESTAMP(3) WHERE user_id = ? AND used_at IS NULL",
       [reset.user_id]
     );
     await connection.execute("DELETE FROM auth_sessions WHERE user_id = ?", [reset.user_id]);
@@ -540,7 +547,7 @@ async function resetPasswordWithToken(input) {
 async function updateAuthPassword(input) {
   return transaction(async connection => {
     const [result] = await connection.execute(
-      "UPDATE users SET password_hash = ?, updated_at = CURRENT_TIMESTAMP(3) WHERE id = ?",
+      "UPDATE users SET password_hash = ?, updated_at = UTC_TIMESTAMP(3) WHERE id = ?",
       [input.passwordHash, input.userId]
     );
     if (!result.affectedRows) throw new Error("Account was not found.");
@@ -556,12 +563,12 @@ async function createOwnerAccount(account) {
     await connection.execute("INSERT INTO organizations (id, name) VALUES (?, ?)", [account.organizationId, account.organizationName]);
     await connection.execute(
       `INSERT INTO users (id, full_name, email, email_normalized, phone, password_hash, role, status, organization_id, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, 'owner', 'pending_review', ?, CURRENT_TIMESTAMP(3), CURRENT_TIMESTAMP(3))`,
+       VALUES (?, ?, ?, ?, ?, ?, 'owner', 'pending_review', ?, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3))`,
       [account.id, account.fullName, account.email, account.emailNormalized, account.phone, account.passwordHash, account.organizationId]
     );
     await connection.execute(
       `INSERT INTO owner_verification_requests (id, user_id, organization_id, status, submitted_at)
-       VALUES (?, ?, ?, 'pending', CURRENT_TIMESTAMP(3))`,
+       VALUES (?, ?, ?, 'pending', UTC_TIMESTAMP(3))`,
       [account.verificationId, account.id, account.organizationId]
     );
   });
@@ -572,7 +579,7 @@ async function createResidentAccount(account) {
   await transaction(async connection => {
     await connection.execute(
       `INSERT INTO users (id, full_name, email, email_normalized, phone, password_hash, role, status, organization_id, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, 'resident', 'active', NULL, CURRENT_TIMESTAMP(3), CURRENT_TIMESTAMP(3))`,
+       VALUES (?, ?, ?, ?, ?, ?, 'resident', 'active', NULL, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3))`,
       [account.id, account.fullName, account.email, account.emailNormalized, account.phone, account.passwordHash]
     );
     await connection.execute(
@@ -587,7 +594,7 @@ async function createStaffAccount(account) {
   await transaction(async connection => {
     const [invites] = await connection.execute(
       `SELECT * FROM organization_invitations
-       WHERE code_hash = ? AND used_at IS NULL AND expires_at > CURRENT_TIMESTAMP(3)
+       WHERE code_hash = ? AND used_at IS NULL AND expires_at > UTC_TIMESTAMP(3)
        FOR UPDATE`,
       [account.invitationCodeHash]
     );
@@ -599,7 +606,7 @@ async function createStaffAccount(account) {
     }
     await connection.execute(
       `INSERT INTO users (id, full_name, email, email_normalized, phone, password_hash, role, status, organization_id, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, 'staff', 'active', ?, CURRENT_TIMESTAMP(3), CURRENT_TIMESTAMP(3))`,
+       VALUES (?, ?, ?, ?, ?, ?, 'staff', 'active', ?, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3))`,
       [account.id, account.fullName, account.email, account.emailNormalized, account.phone, account.passwordHash, invite.organization_id]
     );
     await connection.execute(
@@ -608,7 +615,7 @@ async function createStaffAccount(account) {
     );
     await connection.execute("INSERT INTO staff_properties (staff_id, property_id) VALUES (?, ?)", [account.staffId, invite.property_id]);
     await connection.execute(
-      "UPDATE organization_invitations SET used_by = ?, used_at = CURRENT_TIMESTAMP(3) WHERE id = ?",
+      "UPDATE organization_invitations SET used_by = ?, used_at = UTC_TIMESTAMP(3) WHERE id = ?",
       [account.id, invite.id]
     );
   });
@@ -618,7 +625,7 @@ async function createStaffAccount(account) {
 async function createPlatformAdminAccount(account) {
   await pool.execute(
     `INSERT INTO users (id, full_name, email, email_normalized, phone, password_hash, role, status, organization_id, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, 'admin', 'active', NULL, CURRENT_TIMESTAMP(3), CURRENT_TIMESTAMP(3))`,
+     VALUES (?, ?, ?, ?, ?, ?, 'admin', 'active', NULL, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3))`,
     [account.id, account.fullName, account.email, account.emailNormalized, account.phone, account.passwordHash]
   );
   return findAuthUserById(account.id);
@@ -642,6 +649,7 @@ function mapStaffInvitation(row) {
     propertyName: row.property_name,
     organizationName: row.organization_name,
     status: row.invitation_status,
+    deliveryStatus: "not_sent",
     createdAt: isoDateTime(row.created_at),
     expiresAt: isoDateTime(row.expires_at),
     acceptedAt: isoDateTime(row.used_at),
@@ -653,7 +661,7 @@ async function createStaffInvitation(invitation) {
   await transaction(async connection => {
     await connection.execute(
       `UPDATE organization_invitations SET invitation_status = 'expired'
-       WHERE invitation_status = 'pending' AND expires_at <= CURRENT_TIMESTAMP(3)`
+       WHERE invitation_status = 'pending' AND expires_at <= UTC_TIMESTAMP(3)`
     );
     const [existingUsers] = await connection.execute(
       "SELECT id FROM users WHERE email_normalized = ? LIMIT 1",
@@ -669,7 +677,7 @@ async function createStaffInvitation(invitation) {
       `INSERT INTO organization_invitations
         (id, organization_id, property_id, role, code_hash, created_by, created_at, expires_at,
          staff_name, staff_email, email_normalized, staff_phone, staff_designation, invitation_status)
-       VALUES (?, ?, ?, 'staff', ?, ?, CURRENT_TIMESTAMP(3), ?, ?, ?, ?, ?, ?, 'pending')`,
+       VALUES (?, ?, ?, 'staff', ?, ?, UTC_TIMESTAMP(3), ?, ?, ?, ?, ?, ?, 'pending')`,
       [
         invitation.id, invitation.organizationId, invitation.propertyId, invitation.codeHash,
         invitation.createdBy, invitation.expiresAt, invitation.name, invitation.email,
@@ -682,11 +690,12 @@ async function createStaffInvitation(invitation) {
 async function listOwnerStaff(organizationId) {
   await pool.execute(
     `UPDATE organization_invitations SET invitation_status = 'expired'
-     WHERE organization_id = ? AND invitation_status = 'pending' AND expires_at <= CURRENT_TIMESTAMP(3)`,
+     WHERE organization_id = ? AND invitation_status = 'pending' AND expires_at <= UTC_TIMESTAMP(3)`,
     [organizationId]
   );
   const [staffRows] = await pool.execute(
-    `SELECT staff.id, staff.name, staff.role, staff.active, users.email, users.phone,
+    `SELECT staff.id, staff.name, staff.role, staff.active, users.email, users.phone, users.created_at,
+      (SELECT MIN(used_at) FROM organization_invitations WHERE used_by = users.id) AS invitation_accepted_at,
       staff_properties.property_id, properties.name AS property_name
      FROM staff
      JOIN users ON users.id = staff.user_id
@@ -701,7 +710,8 @@ async function listOwnerStaff(organizationId) {
     if (!staffById.has(row.id)) {
       staffById.set(row.id, {
         id: row.id, name: row.name, email: row.email, phone: row.phone,
-        designation: row.role, active: Boolean(row.active), properties: []
+        designation: row.role, active: Boolean(row.active), joinedAt: isoDateTime(row.created_at),
+        invitationAcceptedAt: isoDateTime(row.invitation_accepted_at), properties: []
       });
     }
     if (row.property_id) staffById.get(row.id).properties.push({ id: row.property_id, name: row.property_name });
@@ -721,10 +731,15 @@ async function listOwnerStaff(organizationId) {
   };
 }
 
+async function getOwnerStaffProfile(id, organizationId) {
+  const directory = await listOwnerStaff(organizationId);
+  return directory.staff.find(member => member.id === id) || null;
+}
+
 async function getOwnerStaffInvitation(id, organizationId) {
   await pool.execute(
     `UPDATE organization_invitations SET invitation_status = 'expired'
-     WHERE id = ? AND organization_id = ? AND invitation_status = 'pending' AND expires_at <= CURRENT_TIMESTAMP(3)`,
+     WHERE id = ? AND organization_id = ? AND invitation_status = 'pending' AND expires_at <= UTC_TIMESTAMP(3)`,
     [id, organizationId]
   );
   const [rows] = await pool.execute(
@@ -743,7 +758,7 @@ async function resendStaffInvitation(invitation) {
   await transaction(async connection => {
     await connection.execute(
       `UPDATE organization_invitations SET invitation_status = 'expired'
-       WHERE invitation_status = 'pending' AND expires_at <= CURRENT_TIMESTAMP(3)`
+       WHERE invitation_status = 'pending' AND expires_at <= UTC_TIMESTAMP(3)`
     );
     const [rows] = await connection.execute(
       "SELECT * FROM organization_invitations WHERE id = ? AND organization_id = ? FOR UPDATE",
@@ -764,7 +779,7 @@ async function resendStaffInvitation(invitation) {
     if (otherInvitations.length) throw staffInvitationError("A pending invitation already exists for this email address.", 409);
     await connection.execute(
       `UPDATE organization_invitations
-       SET code_hash = ?, created_at = CURRENT_TIMESTAMP(3), expires_at = ?,
+       SET code_hash = ?, created_at = UTC_TIMESTAMP(3), expires_at = ?,
          invitation_status = 'pending', revoked_at = NULL, used_by = NULL, used_at = NULL
        WHERE id = ? AND organization_id = ?`,
       [invitation.codeHash, invitation.expiresAt, invitation.id, invitation.organizationId]
@@ -776,7 +791,7 @@ async function revokeStaffInvitation(id, organizationId) {
   return transaction(async connection => {
     await connection.execute(
       `UPDATE organization_invitations SET invitation_status = 'expired'
-       WHERE id = ? AND organization_id = ? AND invitation_status = 'pending' AND expires_at <= CURRENT_TIMESTAMP(3)`,
+       WHERE id = ? AND organization_id = ? AND invitation_status = 'pending' AND expires_at <= UTC_TIMESTAMP(3)`,
       [id, organizationId]
     );
     const [rows] = await connection.execute(
@@ -787,7 +802,7 @@ async function revokeStaffInvitation(id, organizationId) {
     if (!rows.length) throw staffInvitationError("No pending invitation was found.", 404);
     await connection.execute(
       `UPDATE organization_invitations
-       SET invitation_status = 'revoked', revoked_at = CURRENT_TIMESTAMP(3)
+       SET invitation_status = 'revoked', revoked_at = UTC_TIMESTAMP(3)
        WHERE id = ? AND organization_id = ?`,
       [id, organizationId]
     );
@@ -833,7 +848,7 @@ async function updateOwnerStaff(input) {
     );
     if (openRequests.length) throw staffInvitationError("Reassign this staff member’s open service requests before removing property access.", 409);
     await connection.execute(
-      "UPDATE users SET full_name = ?, phone = ?, updated_at = CURRENT_TIMESTAMP(3) WHERE id = ?",
+      "UPDATE users SET full_name = ?, phone = ?, updated_at = UTC_TIMESTAMP(3) WHERE id = ?",
       [input.name, input.phone, staffRows[0].user_id]
     );
     await connection.execute("UPDATE staff SET name = ?, role = ? WHERE id = ?", [input.name, input.designation, input.id]);
@@ -866,7 +881,7 @@ async function deleteOwnerStaff(id, organizationId) {
 async function getStaffInvitationByToken(codeHash) {
   await pool.execute(
     `UPDATE organization_invitations SET invitation_status = 'expired'
-     WHERE code_hash = ? AND invitation_status = 'pending' AND expires_at <= CURRENT_TIMESTAMP(3)`,
+     WHERE code_hash = ? AND invitation_status = 'pending' AND expires_at <= UTC_TIMESTAMP(3)`,
     [codeHash]
   );
   const [rows] = await pool.execute(
@@ -883,7 +898,7 @@ async function getStaffInvitationByToken(codeHash) {
 async function activateStaffInvitation(activation) {
   const result = await transaction(async connection => {
     const [rows] = await connection.execute(
-      `SELECT *, expires_at <= CURRENT_TIMESTAMP(3) AS is_expired
+      `SELECT *, expires_at <= UTC_TIMESTAMP(3) AS is_expired
        FROM organization_invitations WHERE code_hash = ? FOR UPDATE`,
       [activation.codeHash]
     );
@@ -911,7 +926,7 @@ async function activateStaffInvitation(activation) {
     if (existingUsers.length) return { error: staffInvitationError("This email address is already registered.", 409) };
     await connection.execute(
       `INSERT INTO users (id, full_name, email, email_normalized, phone, password_hash, role, status, organization_id, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, 'staff', 'active', ?, CURRENT_TIMESTAMP(3), CURRENT_TIMESTAMP(3))`,
+       VALUES (?, ?, ?, ?, ?, ?, 'staff', 'active', ?, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3))`,
       [
         activation.userId, invitation.staff_name, invitation.staff_email, invitation.email_normalized,
         invitation.staff_phone, activation.passwordHash, invitation.organization_id
@@ -927,7 +942,7 @@ async function activateStaffInvitation(activation) {
     );
     await connection.execute(
       `UPDATE organization_invitations
-       SET invitation_status = 'accepted', used_by = ?, used_at = CURRENT_TIMESTAMP(3)
+       SET invitation_status = 'accepted', used_by = ?, used_at = UTC_TIMESTAMP(3)
        WHERE id = ? AND invitation_status = 'pending'`,
       [activation.userId, invitation.id]
     );
@@ -987,7 +1002,11 @@ async function listPendingOwnerRegistrations() {
 async function reviewOwnerRegistration(userId, reviewerId, decision, note) {
   await transaction(async connection => {
     const [rows] = await connection.execute(
-      "SELECT id FROM owner_verification_requests WHERE user_id = ? AND status = 'pending' ORDER BY submitted_at DESC LIMIT 1 FOR UPDATE",
+      `SELECT verification.id, verification.organization_id, organizations.name AS organization_name
+       FROM owner_verification_requests verification
+       JOIN organizations ON organizations.id = verification.organization_id
+       WHERE verification.user_id = ? AND verification.status = 'pending'
+       ORDER BY verification.submitted_at DESC LIMIT 1 FOR UPDATE`,
       [userId]
     );
     if (!rows[0]) {
@@ -998,12 +1017,247 @@ async function reviewOwnerRegistration(userId, reviewerId, decision, note) {
     const verificationStatus = decision === "approve" ? "approved" : "rejected";
     const userStatus = decision === "approve" ? "active" : "rejected";
     await connection.execute(
-      "UPDATE owner_verification_requests SET status = ?, reviewed_by = ?, reviewed_at = CURRENT_TIMESTAMP(3), review_note = ? WHERE id = ?",
+      "UPDATE owner_verification_requests SET status = ?, reviewed_by = ?, reviewed_at = UTC_TIMESTAMP(3), review_note = ? WHERE id = ?",
       [verificationStatus, reviewerId, note, rows[0].id]
     );
-    await connection.execute("UPDATE users SET status = ?, updated_at = CURRENT_TIMESTAMP(3) WHERE id = ?", [userStatus, userId]);
+    await connection.execute("UPDATE users SET status = ?, updated_at = UTC_TIMESTAMP(3) WHERE id = ?", [userStatus, userId]);
+    await recordPlatformAdminAction(connection, {
+      actorId: reviewerId, targetType: "owner", targetId: userId,
+      organizationId: rows[0].organization_id, targetName: rows[0].organization_name,
+      action: `owner_${decision === "approve" ? "approved" : "rejected"}`,
+      previousStatus: "pending_review", newStatus: userStatus, note
+    });
   });
-  return findAuthUserById(userId);
+  const reviewed = await findAuthUserById(userId);
+  if (!reviewed) return null;
+  const { passwordHash, ...safeReviewed } = reviewed;
+  return safeReviewed;
+}
+
+async function recordPlatformAdminAction(connection, action) {
+  await connection.execute(
+    `INSERT INTO platform_admin_audit_log
+     (id, actor_id, target_type, target_id, organization_id, target_name, action, previous_status, new_status, note)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      randomUUID(), action.actorId, action.targetType, action.targetId, action.organizationId,
+      action.targetName, action.action, action.previousStatus, action.newStatus, action.note || ""
+    ]
+  );
+}
+
+async function listPlatformOwners({ page = 1, pageSize = 10, status = "all", search = "" } = {}) {
+  const filters = ["owner.role = 'owner'"];
+  const params = [];
+  if (status !== "all") {
+    filters.push("owner.status = ?");
+    params.push(status);
+  }
+  if (search) {
+    filters.push("(owner.full_name LIKE ? OR owner.email LIKE ? OR organizations.name LIKE ?)");
+    const searchTerm = `%${search}%`;
+    params.push(searchTerm, searchTerm, searchTerm);
+  }
+  const where = filters.join(" AND ");
+  const [countRows] = await pool.execute(
+    `SELECT COUNT(*) AS total FROM users owner
+     JOIN organizations ON organizations.id = owner.organization_id
+     WHERE ${where}`,
+    params
+  );
+  const total = Number(countRows[0].total);
+  const offset = (page - 1) * pageSize;
+  const [rows] = await pool.execute(
+    `SELECT owner.id, owner.full_name, owner.email, owner.phone, owner.status, owner.created_at,
+      organizations.id AS organization_id, organizations.name AS organization_name,
+      (SELECT COUNT(*) FROM properties WHERE properties.organization_id = organizations.id AND properties.archived_at IS NULL) AS property_count,
+      (SELECT COUNT(*) FROM properties WHERE properties.organization_id = organizations.id AND properties.archived_at IS NULL AND properties.is_active = TRUE) AS active_property_count,
+      (SELECT COUNT(*) FROM properties WHERE properties.organization_id = organizations.id AND properties.archived_at IS NOT NULL) AS archived_property_count,
+      (SELECT verification.status FROM owner_verification_requests verification
+       WHERE verification.user_id = owner.id ORDER BY verification.submitted_at DESC LIMIT 1) AS review_status
+     FROM users owner
+     JOIN organizations ON organizations.id = owner.organization_id
+     WHERE ${where}
+     ORDER BY CASE owner.status WHEN 'pending_review' THEN 0 WHEN 'active' THEN 1 WHEN 'suspended' THEN 2 ELSE 3 END,
+       owner.created_at DESC
+     LIMIT ? OFFSET ?`,
+    [...params, pageSize, offset]
+  );
+  return {
+    items: rows.map(row => ({
+      userId: row.id, fullName: row.full_name, email: row.email, phone: row.phone,
+      status: row.status, reviewStatus: row.review_status || "",
+      organizationId: row.organization_id, organizationName: row.organization_name,
+      propertyCount: Number(row.property_count), activePropertyCount: Number(row.active_property_count),
+      archivedPropertyCount: Number(row.archived_property_count), createdAt: isoDateTime(row.created_at)
+    })),
+    page, pageSize, total, pageCount: Math.ceil(total / pageSize)
+  };
+}
+
+async function listPlatformProperties({ page = 1, pageSize = 10, status = "all", search = "" } = {}) {
+  const filters = [];
+  const params = [];
+  if (status === "active") filters.push("properties.archived_at IS NULL AND properties.is_active = TRUE");
+  if (status === "inactive") filters.push("properties.archived_at IS NULL AND properties.is_active = FALSE");
+  if (status === "archived") filters.push("properties.archived_at IS NOT NULL");
+  if (search) {
+    filters.push(`(properties.name LIKE ? OR properties.location LIKE ? OR properties.city LIKE ?
+      OR organizations.name LIKE ? OR owner.full_name LIKE ? OR owner.email LIKE ?)`);
+    const searchTerm = `%${search}%`;
+    params.push(searchTerm, searchTerm, searchTerm, searchTerm, searchTerm, searchTerm);
+  }
+  const where = filters.length ? `WHERE ${filters.join(" AND ")}` : "";
+  const [countRows] = await pool.execute(
+    `SELECT COUNT(*) AS total FROM properties
+     JOIN organizations ON organizations.id = properties.organization_id
+     LEFT JOIN users owner ON owner.organization_id = organizations.id AND owner.role = 'owner'
+     ${where}`,
+    params
+  );
+  const total = Number(countRows[0].total);
+  const offset = (page - 1) * pageSize;
+  const [rows] = await pool.execute(
+    `SELECT properties.id, properties.organization_id, properties.name, properties.location, properties.city,
+      properties.is_active, properties.published, properties.archived_at, properties.created_at, properties.capacity,
+      (SELECT COUNT(*) FROM stays WHERE stays.property_id = properties.id AND stays.status = 'active') AS active_stays,
+      organizations.name AS organization_name, owner.full_name AS owner_name, owner.email AS owner_email
+     FROM properties
+     JOIN organizations ON organizations.id = properties.organization_id
+     LEFT JOIN users owner ON owner.organization_id = organizations.id AND owner.role = 'owner'
+     ${where}
+     ORDER BY properties.created_at DESC, properties.id
+     LIMIT ? OFFSET ?`,
+    [...params, pageSize, offset]
+  );
+  return {
+    items: rows.map(row => ({
+      id: row.id, organizationId: row.organization_id, name: row.name,
+      location: row.location, city: row.city, active: Boolean(row.is_active),
+      published: Boolean(row.published), archived: Boolean(row.archived_at),
+      capacity: Number(row.capacity), activeStays: Number(row.active_stays),
+      organizationName: row.organization_name, ownerName: row.owner_name || "",
+      ownerEmail: row.owner_email || "", createdAt: isoDateTime(row.created_at)
+    })),
+    page, pageSize, total, pageCount: Math.ceil(total / pageSize)
+  };
+}
+
+async function listPlatformAdminActivity({ page = 1, pageSize = 20 } = {}) {
+  const [countRows] = await pool.query("SELECT COUNT(*) AS total FROM platform_admin_audit_log");
+  const total = Number(countRows[0].total);
+  const offset = (page - 1) * pageSize;
+  const [rows] = await pool.execute(
+    `SELECT audit.*, users.full_name AS actor_name
+     FROM platform_admin_audit_log audit
+     LEFT JOIN users ON users.id = audit.actor_id
+     ORDER BY audit.created_at DESC, audit.id DESC
+     LIMIT ? OFFSET ?`,
+    [pageSize, offset]
+  );
+  return {
+    items: rows.map(row => ({
+      id: row.id, actor: row.actor_name || "Former administrator",
+      targetType: row.target_type, targetId: row.target_id, targetName: row.target_name,
+      organizationId: row.organization_id, action: row.action,
+      previousStatus: row.previous_status, newStatus: row.new_status,
+      note: row.note, createdAt: isoDateTime(row.created_at)
+    })),
+    page, pageSize, total, pageCount: Math.ceil(total / pageSize)
+  };
+}
+
+async function setPlatformOwnerActive(userId, actorId, active, note = "") {
+  return transaction(async connection => {
+    const [rows] = await connection.execute(
+      `SELECT users.id, users.status, users.organization_id, organizations.name AS organization_name
+       FROM users JOIN organizations ON organizations.id = users.organization_id
+       WHERE users.id = ? AND users.role = 'owner' FOR UPDATE`,
+      [userId]
+    );
+    if (!rows.length) throw staffInvitationError("PG owner account not found.", 404);
+    const owner = rows[0];
+    if (!["active", "suspended"].includes(owner.status)) {
+      throw staffInvitationError("Only approved PG owner accounts can be activated or deactivated.", 409);
+    }
+    const nextStatus = active ? "active" : "suspended";
+    if (owner.status === nextStatus) throw staffInvitationError(`This PG owner is already ${active ? "active" : "deactivated"}.`, 409);
+    await connection.execute(
+      "UPDATE users SET status = ?, updated_at = UTC_TIMESTAMP(3) WHERE id = ?",
+      [nextStatus, userId]
+    );
+    if (!active) await connection.execute("DELETE FROM auth_sessions WHERE user_id = ?", [userId]);
+    await recordPlatformAdminAction(connection, {
+      actorId, targetType: "owner", targetId: userId, organizationId: owner.organization_id,
+      targetName: owner.organization_name, action: active ? "owner_activated" : "owner_deactivated",
+      previousStatus: owner.status, newStatus: nextStatus, note
+    });
+    return { userId, status: nextStatus };
+  });
+}
+
+async function setPlatformPropertyActive(propertyId, actorId, active, note = "") {
+  return transaction(async connection => {
+    const [rows] = await connection.execute(
+      `SELECT id, organization_id, name, is_active, archived_at
+       FROM properties WHERE id = ? FOR UPDATE`,
+      [propertyId]
+    );
+    if (!rows.length) throw staffInvitationError("PG listing not found.", 404);
+    const property = rows[0];
+    if (property.archived_at) throw staffInvitationError("Archived PG listings cannot be reactivated.", 409);
+    const previousStatus = property.is_active ? "active" : "inactive";
+    const nextStatus = active ? "active" : "inactive";
+    if (previousStatus === nextStatus) throw staffInvitationError(`This PG listing is already ${nextStatus}.`, 409);
+    if (!active) {
+      const [[occupancy]] = await connection.execute(
+        "SELECT COUNT(*) AS active_stays FROM stays WHERE property_id = ? AND status = 'active'",
+        [propertyId]
+      );
+      if (Number(occupancy.active_stays)) {
+        throw staffInvitationError("Active resident stays must be completed or transferred before this PG can be deactivated.", 409);
+      }
+      await connection.execute("UPDATE properties SET is_active = FALSE, published = FALSE WHERE id = ?", [propertyId]);
+    } else {
+      await connection.execute("UPDATE properties SET is_active = TRUE WHERE id = ?", [propertyId]);
+    }
+    await recordPlatformAdminAction(connection, {
+      actorId, targetType: "property", targetId: propertyId, organizationId: property.organization_id,
+      targetName: property.name, action: `property_${active ? "activated" : "deactivated"}`,
+      previousStatus, newStatus: nextStatus, note
+    });
+    return { id: propertyId, status: nextStatus };
+  });
+}
+
+async function archivePlatformProperty(propertyId, actorId, note = "") {
+  return transaction(async connection => {
+    const [rows] = await connection.execute(
+      `SELECT id, organization_id, name, is_active, archived_at
+       FROM properties WHERE id = ? FOR UPDATE`,
+      [propertyId]
+    );
+    if (!rows.length) throw staffInvitationError("PG listing not found.", 404);
+    const property = rows[0];
+    if (property.archived_at) throw staffInvitationError("This PG listing is already archived.", 409);
+    const [[occupancy]] = await connection.execute(
+      "SELECT COUNT(*) AS active_stays FROM stays WHERE property_id = ? AND status = 'active'",
+      [propertyId]
+    );
+    if (Number(occupancy.active_stays)) {
+      throw staffInvitationError("Active resident stays must be completed or transferred before archiving this PG.", 409);
+    }
+    await connection.execute(
+      "UPDATE properties SET is_active = FALSE, published = FALSE, archived_at = UTC_TIMESTAMP(3) WHERE id = ?",
+      [propertyId]
+    );
+    await recordPlatformAdminAction(connection, {
+      actorId, targetType: "property", targetId: propertyId, organizationId: property.organization_id,
+      targetName: property.name, action: "property_archived",
+      previousStatus: property.is_active ? "active" : "inactive", newStatus: "archived", note
+    });
+    return { id: propertyId, status: "archived" };
+  });
 }
 
 async function loadResidentApplications(userId) {
@@ -1040,6 +1294,100 @@ async function loadExpenses(organizationId) {
   }));
 }
 
+async function loadPlatformDashboard({ month, year }) {
+  const yearStart = `${year}-01-01`;
+  const nextYearStart = `${year + 1}-01-01`;
+  const [summaryRows, collectionRows, expenseRows] = await Promise.all([
+    pool.execute(
+      `SELECT
+        (SELECT COUNT(*) FROM organizations) AS organizations,
+        (SELECT COUNT(*) FROM users WHERE role = 'owner') AS owners,
+        (SELECT COUNT(*) FROM users WHERE role = 'owner' AND status = 'active') AS active_owners,
+        (SELECT COUNT(*) FROM users WHERE role = 'owner' AND status = 'suspended') AS deactivated_owners,
+        (SELECT COUNT(*) FROM users WHERE role = 'owner' AND status = 'rejected') AS rejected_owners,
+        (SELECT COUNT(*) FROM owner_verification_requests WHERE status = 'pending') AS pending_owner_reviews,
+        (SELECT COUNT(*) FROM properties WHERE archived_at IS NULL) AS properties,
+        (SELECT COUNT(*) FROM properties WHERE archived_at IS NULL AND is_active = TRUE) AS active_properties,
+        (SELECT COUNT(*) FROM properties WHERE archived_at IS NULL AND is_active = FALSE) AS inactive_properties,
+        (SELECT COUNT(*) FROM properties WHERE archived_at IS NOT NULL) AS archived_properties,
+        (SELECT COALESCE(SUM(capacity), 0) FROM properties WHERE archived_at IS NULL) AS total_beds,
+        (SELECT COUNT(*) FROM stays JOIN properties ON properties.id = stays.property_id WHERE stays.status = 'active' AND properties.archived_at IS NULL) AS occupied_beds,
+        (SELECT COUNT(DISTINCT resident_id) FROM stays WHERE status = 'active') AS active_tenants,
+        (SELECT COUNT(DISTINCT staff.user_id)
+         FROM staff JOIN users ON users.id = staff.user_id
+         WHERE staff.active = TRUE AND users.status = 'active') AS active_staff,
+        (SELECT COALESCE(SUM(contracted_price), 0)
+         FROM stays
+         WHERE status = 'active' AND DATE_FORMAT(next_due_date, '%Y-%m') = ?
+           AND NOT EXISTS (
+             SELECT 1 FROM stay_payment_history payments
+             WHERE payments.stay_id = stays.id AND payments.payment_type = 'rent'
+               AND payments.status = 'Paid'
+               AND (payments.billing_period = ? OR
+                 (payments.billing_period IS NULL AND DATE_FORMAT(payments.payment_date, '%Y-%m') = ?))
+           )) AS outstanding_rent,
+        (SELECT COUNT(*) FROM service_requests WHERE status NOT IN ('resolved', 'closed')) AS open_requests,
+        (SELECT COUNT(*) FROM service_requests
+         WHERE category = 'Maintenance' AND status NOT IN ('resolved', 'closed')) AS maintenance_alerts`,
+      [month, month, month]
+    ),
+    pool.execute(
+      `SELECT DATE_FORMAT(payments.payment_date, '%Y-%m') AS period, SUM(payments.amount) AS amount
+       FROM stay_payment_history payments
+       WHERE payments.status = 'Paid' AND payments.payment_type = 'rent'
+         AND payments.payment_date >= ? AND payments.payment_date < ?
+       GROUP BY DATE_FORMAT(payments.payment_date, '%Y-%m')`,
+      [yearStart, nextYearStart]
+    ),
+    pool.execute(
+      `SELECT DATE_FORMAT(expense_date, '%Y-%m') AS period, SUM(amount) AS amount
+       FROM property_expenses
+       WHERE expense_date >= ? AND expense_date < ?
+       GROUP BY DATE_FORMAT(expense_date, '%Y-%m')`,
+      [yearStart, nextYearStart]
+    )
+  ]);
+  const summary = summaryRows[0][0];
+  const collections = new Map(collectionRows[0].map(row => [row.period, Number(row.amount)]));
+  const expenses = new Map(expenseRows[0].map(row => [row.period, Number(row.amount)]));
+  const periods = Array.from({ length: 12 }, (_, index) => {
+    const key = `${year}-${String(index + 1).padStart(2, "0")}`;
+    return {
+      key,
+      label: new Date(Date.UTC(year, index, 15)).toLocaleDateString("en-IN", { month: "short" }),
+      revenue: collections.get(key) || 0,
+      expenses: expenses.get(key) || 0
+    };
+  });
+  const selectedPeriod = periods.find(period => period.key === month);
+  return {
+    scope: "platform",
+    filters: { month, year },
+    summary: {
+      organizations: Number(summary.organizations),
+      owners: Number(summary.owners),
+      activeOwners: Number(summary.active_owners),
+      deactivatedOwners: Number(summary.deactivated_owners),
+      rejectedOwners: Number(summary.rejected_owners),
+      pendingOwnerReviews: Number(summary.pending_owner_reviews),
+      properties: Number(summary.properties),
+      activeProperties: Number(summary.active_properties),
+      inactiveProperties: Number(summary.inactive_properties),
+      archivedProperties: Number(summary.archived_properties),
+      totalBeds: Number(summary.total_beds),
+      occupiedBeds: Number(summary.occupied_beds),
+      activeTenants: Number(summary.active_tenants),
+      activeStaff: Number(summary.active_staff),
+      rentCollected: selectedPeriod?.revenue || 0,
+      outstandingRent: Number(summary.outstanding_rent),
+      expenses: selectedPeriod?.expenses || 0,
+      openRequests: Number(summary.open_requests),
+      maintenanceAlerts: Number(summary.maintenance_alerts)
+    },
+    monthly: periods
+  };
+}
+
 async function recordPayment(payment) {
   const [stays] = await pool.execute(
     `SELECT stays.id FROM stays
@@ -1054,10 +1402,330 @@ async function recordPayment(payment) {
   }
   await pool.execute(
     `INSERT INTO stay_payment_history
-      (id, stay_id, label, payment_date, amount, status, payment_type, recorded_by)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-    [payment.id, payment.stayId, payment.label, payment.date, payment.amount, payment.status, payment.type, payment.recordedBy]
+      (id, stay_id, label, payment_date, amount, status, payment_type, recorded_by,
+       transaction_reference, payment_method)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'manual')`,
+    [
+      payment.id, payment.stayId, payment.label, payment.date, payment.amount,
+      payment.status, payment.type, payment.recordedBy, `MAN-${payment.id}`
+    ]
   );
+}
+
+function addOneMonth(value) {
+  const [year, month, day] = String(value).slice(0, 10).split("-").map(Number);
+  const nextMonthStart = new Date(Date.UTC(year, month, 1));
+  const lastDayOfNextMonth = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+  const nextDay = Math.min(day, lastDayOfNextMonth);
+  return `${nextMonthStart.getUTCFullYear()}-${String(nextMonthStart.getUTCMonth() + 1).padStart(2, "0")}-${String(nextDay).padStart(2, "0")}`;
+}
+
+function paymentRowView(row) {
+  return {
+    id: row.id,
+    stayId: row.stay_id,
+    label: row.label,
+    date: row.payment_date,
+    amount: Number(row.amount),
+    status: row.status,
+    type: row.payment_type,
+    recordedBy: row.recorded_by,
+    transactionReference: row.transaction_reference,
+    paymentMethod: row.payment_method || "manual",
+    billingPeriod: row.billing_period,
+    gatewayReference: row.gateway_reference,
+    failureReason: row.failure_reason,
+    isDemo: Boolean(row.is_demo),
+    createdAt: isoDateTime(row.created_at),
+    updatedAt: isoDateTime(row.updated_at)
+  };
+}
+
+async function createDemoPayment(input) {
+  try {
+    return await transaction(async connection => {
+      const [existingRows] = await connection.execute(
+        `SELECT payments.*, residents.user_id
+         FROM stay_payment_history payments
+         JOIN stays ON stays.id = payments.stay_id
+         JOIN residents ON residents.id = stays.resident_id
+         WHERE payments.idempotency_key = ? FOR UPDATE`,
+        [input.idempotencyKey]
+      );
+      if (existingRows.length) {
+        const existing = existingRows[0];
+        if (existing.user_id !== input.residentUserId || existing.stay_id !== input.stayId) {
+          throw staffInvitationError("This payment request key is already in use.", 409);
+        }
+        return { payment: paymentRowView(existing), created: false };
+      }
+
+      const [stayRows] = await connection.execute(
+        `SELECT stays.id, stays.property_id, stays.contracted_price, stays.next_due_date,
+          pricing_options.period
+         FROM stays
+         JOIN residents ON residents.id = stays.resident_id
+         JOIN pricing_options ON pricing_options.property_id = stays.property_id AND pricing_options.rate_id = stays.plan_id
+         WHERE stays.id = ? AND residents.user_id = ? AND stays.status = 'active'
+         FOR UPDATE`,
+        [input.stayId, input.residentUserId]
+      );
+      const stay = stayRows[0];
+      if (!stay) throw staffInvitationError("Your active resident stay was not found.", 404);
+      if (stay.period !== "month") {
+        throw staffInvitationError("Demo rent payments are available for monthly stays only. Contact your property owner to record daily-plan payments.", 409);
+      }
+
+      const billingPeriod = String(stay.next_due_date).slice(0, 7);
+      const [[currentPeriodRow]] = await connection.query(
+        "SELECT DATE_FORMAT(CURRENT_DATE(), '%Y-%m') AS current_period"
+      );
+      if (billingPeriod > currentPeriodRow.current_period) {
+        throw staffInvitationError("This rent period is not due yet.", 409);
+      }
+      const [periodRows] = await connection.execute(
+        `SELECT id, status FROM stay_payment_history
+         WHERE stay_id = ? AND payment_type = 'rent'
+           AND (billing_period = ? OR (billing_period IS NULL AND DATE_FORMAT(payment_date, '%Y-%m') = ?))
+           AND status IN ('Paid', 'Pending')
+         LIMIT 1 FOR UPDATE`,
+        [stay.id, billingPeriod, billingPeriod]
+      );
+      if (periodRows.some(row => row.status.toLowerCase() === "paid")) {
+        throw staffInvitationError("This rent period is already marked paid.", 409);
+      }
+      if (periodRows.some(row => row.status.toLowerCase() === "pending")) {
+        throw staffInvitationError("A rent payment is already pending for this period. Cancel or resolve it before retrying.", 409);
+      }
+
+      await connection.execute(
+        `INSERT INTO stay_payment_history
+          (id, stay_id, label, payment_date, amount, status, payment_type, recorded_by,
+           transaction_reference, payment_method, billing_period, idempotency_key, is_demo)
+         VALUES (?, ?, ?, CURRENT_DATE(), ?, 'Pending', 'rent', ?, ?, 'DEMO', ?, ?, TRUE)`,
+        [
+          input.id, stay.id, `Demo rent payment - ${billingPeriod}`, Number(stay.contracted_price),
+          input.residentUserId, input.transactionReference, billingPeriod, input.idempotencyKey
+        ]
+      );
+      const finalStatus = {
+        success: "Paid",
+        failed: "Failed",
+        pending: "Pending",
+        cancelled: "Cancelled"
+      }[input.outcome];
+      const failureReason = input.outcome === "failed" ? "Simulated failure in local demo mode." : null;
+      await connection.execute(
+        `UPDATE stay_payment_history SET status = ?, failure_reason = ? WHERE id = ?`,
+        [finalStatus, failureReason, input.id]
+      );
+      if (input.outcome === "success") {
+        await connection.execute(
+          "UPDATE stays SET next_due_date = ? WHERE id = ? AND status = 'active'",
+          [addOneMonth(stay.next_due_date), stay.id]
+        );
+      }
+      const [paymentRows] = await connection.execute(
+        "SELECT * FROM stay_payment_history WHERE id = ?",
+        [input.id]
+      );
+      return { payment: paymentRowView(paymentRows[0]), created: true };
+    });
+  } catch (error) {
+    if (error.code !== "ER_DUP_ENTRY") throw error;
+    const [rows] = await pool.execute(
+      `SELECT payments.*, residents.user_id
+       FROM stay_payment_history payments
+       JOIN stays ON stays.id = payments.stay_id
+       JOIN residents ON residents.id = stays.resident_id
+       WHERE payments.idempotency_key = ?`,
+      [input.idempotencyKey]
+    );
+    if (rows[0] && rows[0].user_id === input.residentUserId && rows[0].stay_id === input.stayId) {
+      return { payment: paymentRowView(rows[0]), created: false };
+    }
+    throw error;
+  }
+}
+
+async function cancelDemoPayment(input) {
+  return transaction(async connection => {
+    const [rows] = await connection.execute(
+      `SELECT payments.id, payments.status
+       FROM stay_payment_history payments
+       JOIN stays ON stays.id = payments.stay_id
+       JOIN residents ON residents.id = stays.resident_id
+       WHERE payments.id = ? AND residents.user_id = ? AND payments.is_demo = TRUE
+       FOR UPDATE`,
+      [input.paymentId, input.residentUserId]
+    );
+    if (!rows.length) throw staffInvitationError("Pending demo payment not found.", 404);
+    if (rows[0].status !== "Pending") throw staffInvitationError("Only a pending demo payment can be cancelled.", 409);
+    await connection.execute(
+      "UPDATE stay_payment_history SET status = 'Cancelled' WHERE id = ?",
+      [input.paymentId]
+    );
+  });
+}
+
+async function settleResidentPayment(input) {
+  return transaction(async connection => {
+    const [rows] = await connection.execute(
+      `SELECT payments.*, residents.user_id, stays.next_due_date, pricing_options.period
+       FROM stay_payment_history payments
+       JOIN stays ON stays.id = payments.stay_id
+       JOIN residents ON residents.id = stays.resident_id
+       JOIN pricing_options ON pricing_options.property_id = stays.property_id AND pricing_options.rate_id = stays.plan_id
+       WHERE payments.id = ? AND residents.user_id = ? AND stays.status = 'active'
+       FOR UPDATE`,
+      [input.paymentId, input.residentUserId]
+    );
+    if (!rows.length) throw staffInvitationError("Pending payment not found.", 404);
+    const existing = rows[0];
+    if (existing.status === "Paid") return { payment: paymentRowView(existing), settled: false };
+    if (existing.status !== "Pending") {
+      throw staffInvitationError("Only a pending payment can be paid from the resident portal.", 409);
+    }
+
+    const duePeriod = String(existing.next_due_date).slice(0, 7);
+    const paymentPeriod = existing.billing_period || String(existing.payment_date).slice(0, 7);
+    const settlesCurrentMonthlyRent = existing.payment_type === "rent" &&
+      existing.period === "month" && paymentPeriod === duePeriod;
+    if (settlesCurrentMonthlyRent) {
+      const [paidRows] = await connection.execute(
+        `SELECT id FROM stay_payment_history
+         WHERE stay_id = ? AND payment_type = 'rent' AND status = 'Paid' AND id <> ?
+           AND (billing_period = ? OR (billing_period IS NULL AND DATE_FORMAT(payment_date, '%Y-%m') = ?))
+         LIMIT 1 FOR UPDATE`,
+        [existing.stay_id, existing.id, duePeriod, duePeriod]
+      );
+      if (paidRows.length) {
+        throw staffInvitationError("This rent period is already marked paid. Contact the property owner to reconcile the pending record.", 409);
+      }
+    }
+
+    if (!existing.idempotency_key) {
+      const [idempotencyRows] = await connection.execute(
+        "SELECT id FROM stay_payment_history WHERE idempotency_key = ? FOR UPDATE",
+        [input.idempotencyKey]
+      );
+      if (idempotencyRows.length && idempotencyRows[0].id !== existing.id) {
+        throw staffInvitationError("This payment request key is already in use.", 409);
+      }
+    }
+
+    const [[dateRow]] = await connection.query("SELECT CURRENT_DATE() AS payment_date");
+    const paidDate = dateRow.payment_date;
+    await connection.execute(
+      `INSERT INTO payment_audit_log
+        (id, payment_id, changed_by, reason, old_label, new_label, old_payment_date, new_payment_date,
+         old_amount, new_amount, old_status, new_status, old_payment_type, new_payment_type)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Paid', ?, ?)`,
+      [
+        input.auditId, existing.id, input.residentUserId,
+        "Resident settled this existing payment in local DEMO mode; no money was transferred.",
+        existing.label, existing.label, existing.payment_date, paidDate,
+        Number(existing.amount), Number(existing.amount), existing.status,
+        existing.payment_type, existing.payment_type
+      ]
+    );
+    await connection.execute(
+      `UPDATE stay_payment_history
+       SET payment_date = ?, status = 'Paid', payment_method = 'DEMO',
+         idempotency_key = COALESCE(idempotency_key, ?), failure_reason = NULL, is_demo = TRUE
+       WHERE id = ?`,
+      [paidDate, input.idempotencyKey, existing.id]
+    );
+    if (settlesCurrentMonthlyRent) {
+      await connection.execute(
+        "UPDATE stays SET next_due_date = ? WHERE id = ? AND status = 'active'",
+        [addOneMonth(existing.next_due_date), existing.stay_id]
+      );
+    }
+    const [updatedRows] = await connection.execute(
+      "SELECT * FROM stay_payment_history WHERE id = ?",
+      [existing.id]
+    );
+    return { payment: paymentRowView(updatedRows[0]), settled: true };
+  });
+}
+
+async function listResidentPayments(residentUserId) {
+  const [rows] = await pool.execute(
+    `SELECT payments.*, stays.room, stays.bed, properties.name AS property_name
+     FROM stay_payment_history payments
+     JOIN stays ON stays.id = payments.stay_id
+     JOIN residents ON residents.id = stays.resident_id
+     JOIN properties ON properties.id = stays.property_id
+     WHERE residents.user_id = ?
+     ORDER BY payments.payment_date DESC, payments.created_at DESC`,
+    [residentUserId]
+  );
+  return rows.map(row => ({
+    ...paymentRowView(row),
+    property: row.property_name,
+    room: row.room,
+    bed: row.bed
+  }));
+}
+
+async function getPaymentDetail(paymentId, scope) {
+  const scopeFilter = scope.residentUserId ? "residents.user_id = ?" : "properties.organization_id = ?";
+  const scopeValue = scope.residentUserId || scope.organizationId;
+  const [rows] = await pool.execute(
+    `SELECT payments.*, stays.room, stays.bed, stays.contracted_price, stays.start_date, stays.next_due_date,
+      residents.id AS resident_id, residents.full_name AS resident_name,
+      residents.phone AS resident_phone, resident_user.email AS resident_email,
+      properties.organization_id, properties.name AS property_name, properties.location AS property_location,
+      properties.city AS property_city, organizations.name AS organization_name,
+      owner_user.id AS owner_id, owner_user.full_name AS owner_name, owner_user.email AS owner_email,
+      owner_user.phone AS owner_phone
+     FROM stay_payment_history payments
+     JOIN stays ON stays.id = payments.stay_id
+     JOIN residents ON residents.id = stays.resident_id
+     LEFT JOIN users resident_user ON resident_user.id = residents.user_id
+     JOIN properties ON properties.id = stays.property_id
+     JOIN organizations ON organizations.id = properties.organization_id
+     LEFT JOIN users owner_user ON owner_user.organization_id = properties.organization_id
+       AND owner_user.role = 'owner' AND owner_user.status = 'active'
+     WHERE payments.id = ? AND ${scopeFilter}
+     ORDER BY owner_user.created_at
+     LIMIT 1`,
+    [paymentId, scopeValue]
+  );
+  const row = rows[0];
+  if (!row) return null;
+  const [auditRows] = await pool.execute(
+    `SELECT audit.*, users.full_name AS changed_by_name
+     FROM payment_audit_log audit
+     LEFT JOIN users ON users.id = audit.changed_by
+     WHERE audit.payment_id = ?
+     ORDER BY audit.created_at DESC`,
+    [paymentId]
+  );
+  return {
+    payment: paymentRowView(row),
+    resident: { id: row.resident_id, name: row.resident_name, phone: row.resident_phone, email: row.resident_email || "" },
+    stay: {
+      id: row.stay_id, room: row.room, bed: row.bed, contractedPrice: Number(row.contracted_price),
+      startDate: row.start_date, nextDueDate: row.next_due_date
+    },
+    property: {
+      id: row.property_id, organizationId: row.organization_id, name: row.property_name,
+      location: row.property_location, city: row.property_city
+    },
+    organization: { name: row.organization_name },
+    owner: { id: row.owner_id, name: row.owner_name || "Property owner", email: row.owner_email || "", phone: row.owner_phone || "" },
+    auditHistory: auditRows.map(audit => ({
+      id: audit.id, changedBy: audit.changed_by_name || "Former user", reason: audit.reason,
+      oldLabel: audit.old_label, newLabel: audit.new_label,
+      oldDate: audit.old_payment_date, newDate: audit.new_payment_date,
+      oldAmount: Number(audit.old_amount), newAmount: Number(audit.new_amount),
+      oldStatus: audit.old_status, newStatus: audit.new_status,
+      oldType: audit.old_payment_type, newType: audit.new_payment_type,
+      createdAt: isoDateTime(audit.created_at)
+    }))
+  };
 }
 
 async function recordExpense(expense) {
@@ -1067,6 +1735,178 @@ async function recordExpense(expense) {
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     [expense.id, expense.organizationId, expense.propertyId, expense.category, expense.description, expense.amount, expense.date, expense.recordedBy]
   );
+}
+
+async function updateOwnerExpense(input) {
+  await transaction(async connection => {
+    const [rows] = await connection.execute(
+      "SELECT id FROM property_expenses WHERE id = ? AND organization_id = ? FOR UPDATE",
+      [input.id, input.organizationId]
+    );
+    if (!rows.length) throw staffInvitationError("Expense not found.", 404);
+    await connection.execute(
+      `UPDATE property_expenses
+       SET property_id = ?, category = ?, description = ?, amount = ?, expense_date = ?
+       WHERE id = ? AND organization_id = ?`,
+      [input.propertyId, input.category, input.description, input.amount, input.date, input.id, input.organizationId]
+    );
+  });
+}
+
+async function updateOwnerPayment(input) {
+  await transaction(async connection => {
+    const [rows] = await connection.execute(
+      `SELECT payments.* FROM stay_payment_history payments
+       JOIN stays ON stays.id = payments.stay_id
+       JOIN properties ON properties.id = stays.property_id
+       WHERE payments.id = ? AND properties.organization_id = ? FOR UPDATE`,
+      [input.id, input.organizationId]
+    );
+    if (!rows.length) throw staffInvitationError("Payment not found.", 404);
+    const existing = rows[0];
+    if (existing.is_demo) throw staffInvitationError("Demo transactions are immutable. Record a separate adjustment if needed.", 409);
+    const changed = existing.label !== input.label ||
+      String(existing.payment_date).slice(0, 10) !== input.date ||
+      Number(existing.amount) !== input.amount ||
+      existing.status !== input.status ||
+      existing.payment_type !== input.type;
+    if (!changed) return;
+    await connection.execute(
+      `INSERT INTO payment_audit_log
+        (id, payment_id, changed_by, reason, old_label, new_label, old_payment_date, new_payment_date,
+         old_amount, new_amount, old_status, new_status, old_payment_type, new_payment_type)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        input.auditId, input.id, input.changedBy, input.reason,
+        existing.label, input.label, existing.payment_date, input.date,
+        Number(existing.amount), input.amount, existing.status, input.status,
+        existing.payment_type, input.type
+      ]
+    );
+    await connection.execute(
+      `UPDATE stay_payment_history payments
+       JOIN stays ON stays.id = payments.stay_id
+       JOIN properties ON properties.id = stays.property_id
+       SET payments.label = ?, payments.payment_date = ?, payments.amount = ?,
+         payments.status = ?, payments.payment_type = ?
+       WHERE payments.id = ? AND properties.organization_id = ?`,
+      [input.label, input.date, input.amount, input.status, input.type, input.id, input.organizationId]
+    );
+  });
+}
+
+async function updateOwnerStay(input) {
+  return transaction(async connection => {
+    const [rows] = await connection.execute(
+      `SELECT stays.id, stays.resident_id, stays.property_id, stays.status, stays.room, stays.bed,
+        properties.capacity, residents.user_id
+       FROM stays
+       JOIN properties ON properties.id = stays.property_id
+       JOIN residents ON residents.id = stays.resident_id
+       WHERE stays.id = ? AND properties.organization_id = ?
+       FOR UPDATE`,
+      [input.id, input.organizationId]
+    );
+    const stay = rows[0];
+    if (!stay) throw staffInvitationError("Resident stay not found.", 404);
+    if (stay.status !== "active") throw staffInvitationError("Historical stays cannot be edited.", 409);
+
+    const [occupied] = await connection.execute(
+      `SELECT id FROM stays
+       WHERE property_id = ? AND room = ? AND bed = ? AND status = 'active' AND id <> ?
+       LIMIT 1 FOR UPDATE`,
+      [stay.property_id, input.room, input.bed, input.id]
+    );
+    if (occupied.length) throw staffInvitationError("That room and bed are already occupied.", 409);
+    const [[occupancy]] = await connection.execute(
+      "SELECT COUNT(*) AS active_stays FROM stays WHERE property_id = ? AND status = 'active'",
+      [stay.property_id]
+    );
+    if (Number(occupancy.active_stays) > Number(stay.capacity)) {
+      throw staffInvitationError("This property's occupied stays exceed its capacity.", 409);
+    }
+
+    await connection.execute(
+      `UPDATE stays SET room = ?, bed = ?, plan_id = ?, contracted_price = ?, start_date = ?, next_due_date = ?
+       WHERE id = ?`,
+      [input.room, input.bed, input.planId, input.contractedPrice, input.startDate, input.nextDueDate, input.id]
+    );
+    await connection.execute(
+      "UPDATE residents SET full_name = ?, phone = ? WHERE id = ?",
+      [input.name, input.phone, stay.resident_id]
+    );
+    if (stay.user_id) {
+      await connection.execute(
+        "UPDATE users SET full_name = ?, phone = ?, updated_at = UTC_TIMESTAMP(3) WHERE id = ?",
+        [input.name, input.phone, stay.user_id]
+      );
+    }
+  });
+}
+
+async function endOwnerStay(id, organizationId) {
+  return transaction(async connection => {
+    const [rows] = await connection.execute(
+      `SELECT stays.id, stays.status FROM stays
+       JOIN properties ON properties.id = stays.property_id
+       WHERE stays.id = ? AND properties.organization_id = ? FOR UPDATE`,
+      [id, organizationId]
+    );
+    if (!rows.length) throw staffInvitationError("Resident stay not found.", 404);
+    if (rows[0].status !== "active") throw staffInvitationError("This stay is already historical.", 409);
+    await connection.execute("UPDATE stays SET status = 'ended' WHERE id = ?", [id]);
+  });
+}
+
+async function setOwnerPropertyActive(id, organizationId, active) {
+  return transaction(async connection => {
+    const [rows] = await connection.execute(
+      "SELECT id, is_active, archived_at FROM properties WHERE id = ? AND organization_id = ? FOR UPDATE",
+      [id, organizationId]
+    );
+    if (!rows.length) throw staffInvitationError("Property not found.", 404);
+    if (rows[0].archived_at) throw staffInvitationError("Archived PG listings cannot be reactivated.", 409);
+    if (!active) {
+      const [[occupancy]] = await connection.execute(
+        "SELECT COUNT(*) AS active_stays FROM stays WHERE property_id = ? AND status = 'active'",
+        [id]
+      );
+      if (Number(occupancy.active_stays)) throw staffInvitationError("End or transfer all active stays before deactivating this property.", 409);
+      await connection.execute("UPDATE properties SET is_active = FALSE, published = FALSE WHERE id = ?", [id]);
+    } else {
+      await connection.execute("UPDATE properties SET is_active = TRUE WHERE id = ?", [id]);
+    }
+  });
+}
+
+async function deleteEmptyOwnerProperty(id, organizationId) {
+  return transaction(async connection => {
+    const [rows] = await connection.execute(
+      "SELECT id FROM properties WHERE id = ? AND organization_id = ? FOR UPDATE",
+      [id, organizationId]
+    );
+    if (!rows.length) throw staffInvitationError("Property not found.", 404);
+    const dependencyTables = [
+      ["stays", "property_id"],
+      ["stay_requests", "property_id"],
+      ["leads", "property_id"],
+      ["service_requests", "property_id"],
+      ["property_expenses", "property_id"],
+      ["organization_invitations", "property_id"],
+      ["staff_properties", "property_id"]
+    ];
+    for (const [table, column] of dependencyTables) {
+      const [dependent] = await connection.execute(
+        `SELECT 1 FROM ${table} WHERE ${column} = ? LIMIT 1`,
+        [id]
+      );
+      if (dependent.length) {
+        throw staffInvitationError("This property has linked business or historical records. Deactivate it instead to preserve that history.", 409);
+      }
+    }
+    await connection.execute("DELETE FROM notices WHERE property_id = ?", [id]);
+    await connection.execute("DELETE FROM properties WHERE id = ? AND organization_id = ?", [id, organizationId]);
+  });
 }
 
 async function decideStayRequest(input) {
@@ -1154,7 +1994,7 @@ async function decideStayRequest(input) {
     );
     await connection.execute(
       `UPDATE stay_requests SET approval_status = 'approved', status = 'Booking', assigned_room = ?,
-       assigned_bed = ?, owner_note = ?, approved_at = CURRENT_TIMESTAMP(3), approved_by = ? WHERE id = ?`,
+       assigned_bed = ?, owner_note = ?, approved_at = UTC_TIMESTAMP(3), approved_by = ? WHERE id = ?`,
       [input.room, input.bed, input.note, input.ownerId, input.requestId]
     );
     return { approvalStatus: "approved", stayId, nextDueDate };
@@ -1192,6 +2032,7 @@ module.exports = {
   createPlatformAdminAccount,
   createStaffInvitation,
   listOwnerStaff,
+  getOwnerStaffProfile,
   getOwnerStaffInvitation,
   resendStaffInvitation,
   revokeStaffInvitation,
@@ -1203,10 +2044,28 @@ module.exports = {
   updateStaffServiceRequest,
   listPendingOwnerRegistrations,
   reviewOwnerRegistration,
+  listPlatformOwners,
+  listPlatformProperties,
+  listPlatformAdminActivity,
+  setPlatformOwnerActive,
+  setPlatformPropertyActive,
+  archivePlatformProperty,
   loadResidentApplications,
   loadExpenses,
+  loadPlatformDashboard,
   recordPayment,
+  createDemoPayment,
+  cancelDemoPayment,
+  settleResidentPayment,
+  listResidentPayments,
+  getPaymentDetail,
   recordExpense,
+  updateOwnerExpense,
+  updateOwnerPayment,
+  updateOwnerStay,
+  endOwnerStay,
+  setOwnerPropertyActive,
+  deleteEmptyOwnerProperty,
   decideStayRequest,
   checkConnection,
   closeDatabase
