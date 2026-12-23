@@ -272,7 +272,7 @@ test.afterAll(async () => {
 });
 
 async function signInAsOwner(page, email = ownerEmail) {
-  await page.goto("/");
+  await page.goto("/?auth=login");
   const form = page.locator("#authForm");
   await form.getByLabel("Email address").fill(email);
   await form.getByLabel("Password", { exact: true }).fill(ownerPassword);
@@ -445,7 +445,7 @@ test.describe("owner-managed staff invitations", () => {
     expect(legacyStaffRegistration.body.error).toContain("activated through an owner invitation");
 
     const uninvitedPage = await browser.newPage();
-    await uninvitedPage.goto("/");
+    await uninvitedPage.goto("/?auth=login");
     const uninvitedLogin = uninvitedPage.locator("#authForm");
     await uninvitedLogin.getByLabel("Email address").fill(`uninvited-${randomUUID()}@staywise.test`);
     await uninvitedLogin.getByLabel("Password", { exact: true }).fill("Uninvited!1234");
@@ -520,7 +520,7 @@ test.describe("owner-managed staff invitations", () => {
     await ownerPage.locator("#confirmDialogAccept").click();
     await expect(staffRow.getByText("Inactive")).toBeVisible();
     const inactivePage = await browser.newPage();
-    await inactivePage.goto("/");
+    await inactivePage.goto("/?auth=login");
     const inactiveLoginForm = inactivePage.locator("#authForm");
     await inactiveLoginForm.getByLabel("Email address").fill(staffEmail);
     await inactiveLoginForm.getByLabel("Password", { exact: true }).fill("StaffPass123");
@@ -537,13 +537,13 @@ test.describe("owner-managed staff invitations", () => {
     await staffRow.getByRole("button", { name: "Edit" }).click();
     const editForm = ownerPage.locator("#staffEditForm");
     await editForm.getByLabel("Full name").fill("Updated E2E Staff");
-    await editForm.getByLabel("Mobile number").fill("+1 555 0100");
+    await editForm.getByLabel("Mobile number").fill("9876543210");
     await editForm.getByLabel(/Role \/ designation/).fill("Senior coordinator");
     await editForm.getByRole("button", { name: "Save changes" }).click();
     const updatedStaffRow = ownerPage.locator("#staffMemberList .staff-directory-row").filter({ hasText: staffEmail });
     await expect(updatedStaffRow).toContainText("Updated E2E Staff");
     await expect(updatedStaffRow).toContainText("Senior coordinator");
-    await expect(updatedStaffRow).toContainText("+1 555 0100");
+    await expect(updatedStaffRow).toContainText("+91 9876543210");
 
     await updatedStaffRow.getByRole("button", { name: "Delete" }).click();
     await expect(ownerPage.locator("#confirmDialog")).toBeVisible();
@@ -591,7 +591,7 @@ test.describe("owner-managed staff invitations", () => {
   });
 
   test("password recovery uses a local preview and a single-use reset link", async ({ page }) => {
-    await page.goto("/");
+    await page.goto("/?auth=login");
     await page.getByRole("button", { name: /Forgot password/ }).click();
     const requestForm = page.locator("#passwordResetRequestForm");
     await requestForm.getByLabel("Email address").fill(ownerEmail);
@@ -621,7 +621,7 @@ test.describe("owner-managed staff invitations", () => {
     await expect(page.getByRole("heading", { name: "Reset link unavailable" })).toBeVisible();
     await expect(page.getByRole("alert")).toContainText("already used");
 
-    await page.goto("/");
+    await page.goto("/?auth=login");
     const loginForm = page.locator("#authForm");
     await loginForm.getByLabel("Email address").fill(ownerEmail);
     await loginForm.getByLabel("Password", { exact: true }).fill("RecoveredOwner!234");

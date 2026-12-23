@@ -67,38 +67,65 @@ function showAuthScreen(mode = "login", role = "resident", message = "", feedbac
     ["resident", "Resident"],
     ["owner", "PG owner"]
   ];
+  const isOwnerRegistration = mode === "register" && role === "owner";
   authView.innerHTML = `
+    <div class="auth-surround" aria-hidden="true"><span class="auth-surround-orbit orbit-top"></span><span class="auth-surround-orbit orbit-bottom"></span><span class="auth-surround-spark spark-top">✳</span><span class="auth-surround-spark spark-bottom">✳</span><span class="auth-surround-label label-left">A LITTLE MORE LIKE HOME</span><span class="auth-surround-label label-right">MADE FOR BETTER DAYS</span></div>
+    <div class="auth-layout">
+      <aside class="auth-story">
+        <a class="brand story-brand" href="#home" data-go-home><span class="brand-mark"><span></span><span></span><span></span><span></span></span><span class="brand-name">staywise<span class="brand-period">.</span></span></a>
+        <div class="auth-story-copy">
+          <p class="home-kicker"><span></span> ${isOwnerRegistration ? "MADE FOR PG OWNERS" : "A BETTER WAY TO STAY"}</p>
+          <h2>${isOwnerRegistration ? "Your property.<br><em>Made simpler.</em>" : "Find your place.<br><em>Feel at home.</em>"}</h2>
+          <p>${isOwnerRegistration ? "Bring your listings, residents and everyday operations together in one place." : "Whether you're finding a new space or managing one, a better stay starts here."}</p>
+          <div class="story-benefit"><span>⌂</span><div><strong>${isOwnerRegistration ? "Showcase your spaces" : "A place that fits"}</strong><small>${isOwnerRegistration ? "Set up properties, rates and amenities." : "Explore stays and compare the details."}</small></div></div>
+          <div class="story-benefit"><span>✳</span><div><strong>${isOwnerRegistration ? "Keep your PG organized" : "All in one place"}</strong><small>${isOwnerRegistration ? "Review stay requests and support residents." : "Keep your stay or property organized."}</small></div></div>
+        </div>
+        <p class="story-footer">MADE FOR BETTER STAYS <span>✳</span></p>
+      </aside>
     <section class="auth-card">
-      <a class="brand auth-brand" href="#"><span class="brand-mark"><span></span><span></span><span></span><span></span></span><span class="brand-name">staywise<span class="brand-period">.</span></span></a>
+      <div class="auth-card-header"><a class="brand auth-brand" href="#home" data-go-home><span class="brand-mark"><span></span><span></span><span></span><span></span></span><span class="brand-name">staywise<span class="brand-period">.</span></span></a><button type="button" class="auth-home-button" data-go-home aria-label="Go to home page" title="Go to home page">${iconMarkup("home", 19)}</button></div>
       <p class="eyebrow">${mode === "login" ? "WELCOME BACK" : "GET STARTED"}</p>
-      <h1>${mode === "login" ? "Sign in to Staywise" : "Create your account"}</h1>
-      <p class="auth-intro">${mode === "login" ? "Sign in with the email address linked to your account." : "Residents can join in minutes. New PG owners can prepare drafts while their account is reviewed."}</p>
+      <h1>${mode === "login" ? "Sign in to Staywise" : isOwnerRegistration ? "Create your owner account" : "Create your account"}</h1>
+      <p class="auth-intro">${mode === "login" ? "Sign in with the email address linked to your account." : isOwnerRegistration ? "Create your account and prepare your PG listings. Publishing becomes available after your account is approved." : "Create a resident account to explore PGs and send stay requests."}</p>
       ${message ? `<p class="auth-message auth-message-${escapeHtml(feedbackType)}" role="alert">${escapeHtml(message)}</p>` : ""}
-      ${mode === "register" ? `<div class="auth-role-switch">${roleOptions.map(([value, label]) => `<button type="button" class="${role === value ? "selected" : ""}" data-auth-role="${value}">${label}</button>`).join("")}</div>` : ""}
+      ${mode === "register" ? `<div class="auth-role-switch" role="group" aria-label="Account type">${roleOptions.map(([value, label]) => `<button type="button" class="${role === value ? "selected" : ""}" data-auth-role="${value}" aria-pressed="${role === value}">${label}</button>`).join("")}</div>` : ""}
       <form id="authForm" class="auth-form">
-        ${mode === "register" ? `<label>Full name<input name="fullName" required maxlength="100" autocomplete="name" placeholder="Your name"></label><label>Email address<input name="email" type="email" required maxlength="254" autocomplete="email" placeholder="you@example.com"></label><label>Phone number<input name="phone" type="tel" required maxlength="30" autocomplete="tel" placeholder="+91 phone number"></label>${role === "owner" ? `<label>Business or organization name<input name="organizationName" required maxlength="150" placeholder="e.g. Cedar Living"></label>` : ""}<label>Password<span class="password-control"><input name="password" type="password" aria-label="Password" required minlength="12" maxlength="128" autocomplete="new-password" placeholder="At least 12 characters"><button class="password-visibility-toggle" type="button" data-toggle-password="password" aria-label="Show password">${iconMarkup("eye", 18)}</button></span></label>` : `<label>Email address<input name="email" type="email" required maxlength="254" autocomplete="email" placeholder="you@example.com" value="${escapeHtml(emailPrefill)}"></label><label>Password<span class="password-control"><input name="password" type="password" aria-label="Password" required maxlength="128" autocomplete="current-password" placeholder="Your password"><button class="password-visibility-toggle" type="button" data-toggle-password="password" aria-label="Show password">${iconMarkup("eye", 18)}</button></span></label><div class="auth-login-links"><button type="button" data-auth-mode="forgot-password">Forgot password?</button></div>`}
+        ${mode === "register" ? `<label>Full name<input name="fullName" required maxlength="100" autocomplete="name" placeholder="Your name"></label><label>Email address<input name="email" type="email" required maxlength="254" autocomplete="email" placeholder="you@example.com"></label><label>Phone number${phoneInputMarkup("Phone number", true)}</label>${role === "owner" ? `<label>Business or organization name<input name="organizationName" required maxlength="150" placeholder="e.g. Cedar Living"></label>` : ""}<label>Password<span class="password-control"><input name="password" type="password" aria-label="Password" required minlength="12" maxlength="128" autocomplete="new-password" placeholder="At least 12 characters"><button class="password-visibility-toggle" type="button" data-toggle-password="password" aria-label="Show password">${iconMarkup("eye", 18)}</button></span></label>` : `<label>Email address<input name="email" type="email" required maxlength="254" autocomplete="email" placeholder="you@example.com" value="${escapeHtml(emailPrefill)}"></label><label>Password<span class="password-control"><input name="password" type="password" aria-label="Password" required maxlength="128" autocomplete="current-password" placeholder="Your password"><button class="password-visibility-toggle" type="button" data-toggle-password="password" aria-label="Show password">${iconMarkup("eye", 18)}</button></span></label><div class="auth-login-links"><button type="button" data-auth-mode="forgot-password">Forgot password?</button></div>`}
         <button class="button button-primary auth-submit" type="submit">${mode === "login" ? "Sign in" : "Create account"} ${iconMarkup("arrow-right", 15)}</button>
       </form>
       <p class="auth-switch">${mode === "login" ? `New here? <button type="button" data-auth-mode="register">Create an account</button>` : `Already registered? <button type="button" data-auth-mode="login">Sign in</button>`}</p>
     </section>
+    </div>
     <p class="auth-footnote">Staywise · A better way to manage shared living</p>`;
 
   bindPasswordToggles(authView);
+  authView.querySelectorAll("[data-go-home]").forEach(link => link.addEventListener("click", event => {
+    event.preventDefault();
+    openHome();
+  }));
   authView.querySelectorAll("[data-auth-mode]").forEach(button => button.addEventListener("click", () => {
     if (button.dataset.authMode === "forgot-password") {
       const url = new URL(window.location.href);
       url.searchParams.set("auth", "forgot");
+      url.searchParams.delete("role");
       history.pushState({ auth: "forgot" }, "", url);
       showForgotPasswordScreen();
     } else {
-      showAuthScreen(button.dataset.authMode, "resident");
+      openHomeAuth(button.dataset.authMode, "resident");
     }
   }));
-  authView.querySelectorAll("[data-auth-role]").forEach(button => button.addEventListener("click", () => showAuthScreen("register", button.dataset.authRole)));
+  authView.querySelectorAll("[data-auth-role]").forEach(button => button.addEventListener("click", () => {
+    const url = new URL(window.location.href);
+    if (button.dataset.authRole === "owner") url.searchParams.set("role", "owner");
+    else url.searchParams.delete("role");
+    history.replaceState({}, "", url);
+    showAuthScreen("register", button.dataset.authRole);
+  }));
   authView.querySelector("#authForm").addEventListener("submit", async event => {
     event.preventDefault();
     const form = event.currentTarget;
     const body = Object.fromEntries(new FormData(form).entries());
+    if (mode === "register") body.phone = formatPhoneValue(body.phone);
     try {
       const result = mode === "login"
         ? await api("/api/auth/login", { method: "POST", body: JSON.stringify(body) })
@@ -110,6 +137,128 @@ function showAuthScreen(mode = "login", role = "resident", message = "", feedbac
       showAuthScreen(mode, role, error.message);
     }
   });
+}
+
+function openHome() {
+  const url = new URL(window.location.href);
+  url.searchParams.delete("auth");
+  url.searchParams.delete("role");
+  url.searchParams.delete("page");
+  url.hash = "";
+  history.pushState({}, "", url);
+  showHome();
+}
+
+function openHomeAuth(mode = "login", role = "resident") {
+  const url = new URL(window.location.href);
+  url.hash = "";
+  url.searchParams.delete("page");
+  url.searchParams.set("auth", mode);
+  if (mode === "register" && role === "owner") url.searchParams.set("role", "owner");
+  else url.searchParams.delete("role");
+  history.pushState({}, "", url);
+  showAuthScreen(mode, role);
+}
+
+function renderPublicRoute() {
+  const params = new URLSearchParams(window.location.search);
+  const auth = params.get("auth");
+  if (auth === "forgot") showForgotPasswordScreen();
+  else if (auth === "login" || auth === "register") showAuthScreen(auth, params.get("role") === "owner" ? "owner" : "resident");
+  else showHome();
+}
+
+function showHome() {
+  const authView = document.getElementById("authView");
+  document.getElementById("app").classList.add("hidden");
+  authView.classList.remove("hidden");
+  authView.innerHTML = `
+    <div class="home-page">
+      <header class="home-header home-container">
+        <a class="brand home-brand" href="#home" data-home-reset aria-label="Staywise home"><span class="brand-mark"><span></span><span></span><span></span><span></span></span><span class="brand-name">staywise<span class="brand-period">.</span></span></a>
+        <nav class="home-nav" aria-label="Home navigation"><a href="#stays" data-scroll="stays">Explore stays</a><a href="#why-us" data-scroll="why-us">Why us</a><a href="#about" data-scroll="about">About</a><a href="#for-owners" data-scroll="for-owners">For owners</a><a href="#contact" data-scroll="contact">Contact</a></nav>
+        <div class="home-actions"><button type="button" class="home-signin" data-home-auth="login">Sign in</button><button type="button" class="home-button" data-home-auth="register">Get started <span>↗</span></button><details class="home-mobile-menu"><summary aria-label="Open navigation menu">${iconMarkup("menu", 22)}</summary><nav aria-label="Mobile home navigation"><a href="#stays" data-scroll="stays">Explore stays <span>↗</span></a><a href="#why-us" data-scroll="why-us">Why us <span>↗</span></a><a href="#about" data-scroll="about">About <span>↗</span></a><a href="#for-owners" data-scroll="for-owners">For owners <span>↗</span></a><a href="#contact" data-scroll="contact">Contact <span>↗</span></a><a href="#home-faq" data-scroll="home-faq">FAQs <span>↗</span></a><button type="button" data-home-auth="register">Get started <span>↗</span></button></nav></details></div>
+      </header>
+      <div id="homeContent">
+        <section class="home-hero home-container">
+          <div class="hero-copy"><p class="home-kicker"><span></span> A BETTER WAY TO FIND YOUR PLACE</p><h1>Find a place<br>to <em>belong.</em></h1><p class="hero-description">A fresh start begins with the right space. Discover PGs that fit your life, your budget, and your kind of everyday.</p><div class="hero-actions"><button class="home-button hero-button" type="button" data-scroll="stays">Explore places <span>↗</span></button><button class="home-text-link" type="button" data-scroll="how-it-works">See how it works <span>↗</span></button></div><div class="hero-note"><span>✳</span><p>Less searching, more living.<br><strong>Let's find your kind of home.</strong></p></div></div>
+          <div class="home-art" aria-hidden="true"><div class="art-sun"></div><div class="art-window"><i></i></div><div class="art-frame"></div><div class="art-floor"></div><div class="art-bed"><span></span></div><div class="art-pillow"></div><div class="art-table"></div><div class="art-lamp"></div><div class="art-plant"><i></i><i></i><i></i></div><div class="art-stamp"><span>MADE FOR</span><strong>better<br>days.</strong><span>✳ &nbsp; STAYWISE</span></div><div class="art-caption"><span>✳</span><div><strong>Space to settle in.</strong><small>Room for everything ahead.</small></div></div><div class="art-label">A LITTLE MORE LIKE HOME &nbsp; ↗</div></div>
+        </section>
+        <div class="home-marquee" aria-hidden="true"><span>GOOD PLACES</span><b>✳</b><span>FRESH STARTS</span><b>✳</b><span>BETTER EVERYDAYS</span><b>✳</b><span>ROOM TO BELONG</span><b>✳</b><span>GOOD PLACES</span></div>
+        <section class="home-assurance home-container" aria-label="What you can do on Staywise"><div><span class="assurance-icon">${iconMarkup("search", 20)}</span><p><strong>Find your fit</strong><small>Search by city, area or amenity</small></p></div><div><span class="assurance-icon">${iconMarkup("wallet", 20)}</span><p><strong>Compare the details</strong><small>See rates, meals and deposits</small></p></div><div><span class="assurance-icon">${iconMarkup("heart", 20)}</span><p><strong>Settle in simply</strong><small>Request a stay in one place</small></p></div></section>
+        <section class="home-listings home-container" id="stays"><div class="home-section-heading"><div><p class="home-kicker"><span></span> FIND YOUR SPACE</p><h2>Somewhere good<br>to <em>come home to.</em></h2></div><p>Every stay is different. Explore the details and find the one that feels right for you.</p></div>
+          <form id="homeSearch" class="home-search"><label>WHAT ARE YOU LOOKING FOR?<input name="q" placeholder="PG, neighbourhood or amenity"></label><label>YOUR CITY<input name="city" placeholder="Where do you want to stay?"></label><button class="home-button" type="submit">Search stays <span>↗</span></button></form>
+          <div class="home-quick-search" aria-label="Popular amenity searches"><span>LOOKING FOR</span><button type="button" data-home-query="Wi-Fi">Wi-Fi</button><button type="button" data-home-query="Laundry">Laundry</button><button type="button" data-home-query="Parking">Parking</button><button type="button" id="clearHomeSearch">Clear search</button></div>
+          <div class="home-listing-heading"><div><h3>Explore available stays</h3><p id="homeListingCount" aria-live="polite">Finding places for you...</p></div><span>THOUGHTFULLY MADE FOR EVERYDAY LIVING ✳</span></div>
+          <div id="homePropertyList" class="public-property-grid home-property-grid" aria-live="polite"></div>
+        </section>
+        <section class="home-details home-container" id="why-us"><div class="details-intro"><p class="home-kicker"><span></span> WHY STAYWISE</p><h2>More clarity.<br><em>More peace of mind.</em></h2><p>Because finding a place is about more than four walls. Get to know the details before you take the next step.</p><button class="home-text-link" type="button" data-scroll="stays">Find your place <span>↗</span></button><div class="details-signature" aria-hidden="true"><span>✳</span> THE DETAILS MAKE<br>THE DIFFERENCE.</div></div><div class="details-grid"><article><span>${iconMarkup("wallet", 22)}</span><h3>Know the costs</h3><p>Compare available day-wise and monthly rates, plus deposits and minimum stays.</p></article><article><span>${iconMarkup("sparkles", 22)}</span><h3>Choose your essentials</h3><p>Check listed amenities and see whether meals are included in your chosen rate.</p></article><article><span>${iconMarkup("clipboard", 22)}</span><h3>Get the full picture</h3><p>Read house rules and public updates before sending a request.</p></article><article><span>${iconMarkup("key", 22)}</span><h3>Stay in the loop</h3><p>Follow your request and, once approved, find your stay details in your account.</p></article></div></section>
+        <section class="home-how home-container" id="how-it-works"><p class="home-kicker"><span></span> THE SIMPLE WAY TO STAY</p><h2>Make room for <em>what's next.</em></h2><div class="home-steps"><article><span>01</span><h3>Discover your place</h3><p>Search available PGs and explore the neighbourhoods that work for you.</p></article><article><span>02</span><h3>Know the details</h3><p>Compare rates, meals, deposits and amenities before choosing a stay.</p></article><article><span>03</span><h3>Request your stay</h3><p>Create a resident account and send a request. The owner reviews it before confirming.</p></article></div></section>
+        <section class="home-about home-container" id="about"><div class="about-art" aria-hidden="true"><div class="about-art-arch"><span>✳</span></div><div class="about-art-note"><small>A LITTLE NOTE FROM US</small><strong>There's room<br>for <em>you here.</em></strong><span>WITH CARE, STAYWISE ↗</span></div><span class="about-art-label">A BETTER WAY TO STAY &nbsp; / &nbsp; EVERY DAY</span></div><div class="about-copy"><p class="home-kicker"><span></span> A LITTLE ABOUT US</p><h2>A better stay<br>starts with <em>belonging.</em></h2><p>Moving somewhere new should feel like the start of something good, not a maze of unanswered questions.</p><p>Staywise brings residents and PG owners together in one place: explore the details, request a stay and keep the everyday organized.</p><button class="home-text-link" type="button" data-scroll="how-it-works">Get to know how it works <span>↗</span></button></div></section>
+        <section class="home-faq home-container" id="home-faq"><div><p class="home-kicker"><span></span> GOOD TO KNOW</p><h2>A few things<br><em>you might wonder.</em></h2><p>Everything you need for a more confident start.</p></div><div class="faq-list"><details><summary>Can I browse without an account?<span>+</span></summary><p>Yes. Explore available PGs and compare their details first. You'll need a resident account to send a stay request.</p></details><details><summary>What does the listed price include?<span>+</span></summary><p>Each available rate shows its price, meal inclusion, deposit and minimum stay. Check the property details to compare the options.</p></details><details><summary>Is my stay confirmed when I send a request?<span>+</span></summary><p>Not yet. The PG owner reviews your request and assigns a room and bed if it is approved.</p></details><details><summary>Can I list my own PG?<span>+</span></summary><p>Yes. Register as a PG owner to prepare your property details. Publishing is available after your account is approved.</p></details></div></section>
+        <section class="home-owner home-container" id="for-owners"><div><p class="home-kicker"><span></span> FOR THE PEOPLE BEHIND THE PLACES</p><h2>Good stays start<br>with <em>great hosts.</em></h2><p>Bring your properties, residents and everyday operations together in one thoughtful space.</p><div class="owner-features"><span>${iconMarkup("check", 15)} Manage listings &amp; rates</span><span>${iconMarkup("check", 15)} Review stay requests</span><span>${iconMarkup("check", 15)} Track resident requests</span></div></div><button class="home-button" type="button" data-home-auth="owner">Get started as an owner <span>↗</span></button></section>
+        <section class="home-contact home-container" id="contact"><div class="contact-intro"><p class="home-kicker"><span></span> CONTACT US</p><h2>Let's make room<br>for <em>good conversations.</em></h2><p>Have a question? Start with our frequently asked questions or explore a stay to send a request to its owner.</p><button class="home-button" type="button" data-scroll="home-faq">Explore FAQs <span>↗</span></button></div><div class="contact-card"><span class="contact-card-icon">${iconMarkup("mail", 24)}</span><p class="contact-card-label">SAY HELLO</p><h3>We'd love to<br>hear from you.</h3><p class="contact-email">hello@example.com</p><p class="contact-disclaimer">Sample contact address only. Replace with a real support address before launch.</p><button type="button" class="home-text-link" data-scroll="stays">Explore available stays <span>↗</span></button></div></section>
+        <footer class="home-footer home-container"><div><strong>staywise.</strong><p>Made for better stays, and everything in between.</p></div><nav aria-label="Footer navigation"><a href="#stays" data-scroll="stays">Explore stays</a><a href="#why-us" data-scroll="why-us">Why us</a><a href="#about" data-scroll="about">About</a><a href="#home-faq" data-scroll="home-faq">FAQs</a><a href="#contact" data-scroll="contact">Contact</a><a href="/privacy.html">Privacy Policy</a><a href="/terms.html">Terms of Service</a></nav><span>Find your kind of home ✳</span></footer>
+      </div>
+    </div>`;
+  const content = authView.querySelector("#homeContent");
+  authView.querySelector("[data-home-reset]").addEventListener("click", event => {
+    event.preventDefault();
+    showHome();
+    window.scrollTo(0, 0);
+  });
+  authView.querySelectorAll("[data-home-auth]").forEach(button => button.addEventListener("click", () => {
+    openHomeAuth(button.dataset.homeAuth === "login" ? "login" : "register", button.dataset.homeAuth === "owner" ? "owner" : "resident");
+  }));
+  authView.querySelectorAll("[data-scroll]").forEach(link => link.addEventListener("click", event => {
+    event.preventDefault();
+    const menu = link.closest(".home-mobile-menu");
+    if (menu) menu.open = false;
+    if (!authView.querySelector(`#${link.dataset.scroll}`)) showHome();
+    authView.querySelector(`#${link.dataset.scroll}`)?.scrollIntoView({ behavior: "smooth" });
+  }));
+  const form = authView.querySelector("#homeSearch");
+  let latestSearch = 0;
+  async function loadListings(params = new URLSearchParams()) {
+    const searchId = ++latestSearch;
+    const list = authView.querySelector("#homePropertyList");
+    const count = authView.querySelector("#homeListingCount");
+    count.textContent = "Finding places for you...";
+    try {
+      const properties = await api(`/api/public/properties?${params}`);
+      if (!list.isConnected || searchId !== latestSearch) return;
+      count.textContent = `${properties.length} ${properties.length === 1 ? "place" : "places"} available`;
+      list.innerHTML = renderPublicPropertyCards(properties);
+      list.querySelectorAll("[data-view-property]").forEach(button => button.addEventListener("click", async () => {
+        try {
+          const property = await api(`/api/public/properties/${encodeURIComponent(button.dataset.viewProperty)}`);
+          if (!content.isConnected) return;
+          content.innerHTML = `<div class="home-container home-detail"></div>`;
+          await renderPublicProperty(content.firstElementChild, property, showHome, () => openHomeAuth());
+          window.scrollTo(0, 0);
+        } catch (error) {
+          showToast(error.message);
+        }
+      }));
+    } catch (error) {
+      if (!list.isConnected || searchId !== latestSearch) return;
+      count.textContent = "Could not load stays.";
+      list.innerHTML = `<div class="home-search-error" role="alert">${escapeHtml(error.message)} Please try searching again.</div>`;
+    }
+  }
+  form.addEventListener("submit", event => {
+    event.preventDefault();
+    loadListings(new URLSearchParams(new FormData(form)));
+  });
+  authView.querySelectorAll("[data-home-query]").forEach(button => button.addEventListener("click", () => {
+    form.elements.q.value = button.dataset.homeQuery;
+    form.requestSubmit();
+  }));
+  authView.querySelector("#clearHomeSearch").addEventListener("click", () => {
+    form.reset();
+    form.requestSubmit();
+  });
+  loadListings();
 }
 
 function showForgotPasswordScreen(emailPrefill = "") {
@@ -133,7 +282,7 @@ function showForgotPasswordScreen(emailPrefill = "") {
   bindPasswordToggles(authView);
   authView.querySelector("#returnToSignIn").addEventListener("click", () => {
     const url = new URL(window.location.href);
-    url.searchParams.delete("auth");
+    url.searchParams.set("auth", "login");
     history.replaceState(null, "", url);
     showAuthScreen("login", "resident", "", "error", emailPrefill);
   });
@@ -183,7 +332,7 @@ async function showPasswordResetScreen(token) {
       </section>
       <p class="auth-footnote">Staywise · A better way to manage shared living</p>`;
     authView.querySelector("#requestAnotherReset").addEventListener("click", () => {
-      history.replaceState(null, "", "/");
+      history.replaceState(null, "", "/?auth=forgot");
       showForgotPasswordScreen();
     });
   };
@@ -237,7 +386,7 @@ async function showPasswordResetScreen(token) {
       });
       state.user = null;
       state.csrfToken = null;
-      history.replaceState(null, "", "/");
+      history.replaceState(null, "", "/?auth=login");
       showAuthScreen("login", "resident", "Your password was reset. Sign in with your new password.", "success");
     } catch (error) {
       const feedback = form.querySelector("#passwordResetFeedback");
@@ -404,7 +553,7 @@ async function showStaffActivationPage(invitationToken) {
       </section>
       <p class="auth-footnote">Staywise · A better way to manage shared living</p>`;
     authView.querySelector("#returnToLogin").addEventListener("click", () => {
-      history.replaceState(null, "", "/");
+      history.replaceState(null, "", "/?auth=login");
       showAuthScreen("login", "resident");
     });
   };
@@ -483,7 +632,7 @@ async function showStaffActivationPage(invitationToken) {
           method: "POST",
           body: JSON.stringify({ password: passwordInput.value, confirmPassword: confirmInput.value })
         });
-        history.replaceState(null, "", "/");
+        history.replaceState(null, "", "/?auth=login");
         showAuthScreen("login", "resident", "Your staff account is active. Sign in with your invited email.", "success", invitation.email);
         showToast("Staff account activated.", "success");
       } catch (error) {
@@ -507,6 +656,19 @@ function escapeHtml(value) {
     '"': "&quot;",
     "'": "&#39;"
   })[character]);
+}
+
+function phoneInputMarkup(label, required = false) {
+  return `<span class="phone-input"><span class="phone-prefix" aria-hidden="true">+91</span><input name="phone" class="phone-digits" type="tel" inputmode="numeric" autocomplete="tel-national" maxlength="10" pattern="[0-9]{10}" ${required ? "required" : ""} placeholder="Enter 10-digit number" title="Enter a 10-digit mobile number" aria-label="${label}" aria-description="Country code +91. Enter 10 digits."></span>`;
+}
+
+function formatPhoneValue(value) {
+  return value ? `+91 ${value}` : "";
+}
+
+function existingIndianPhoneDigits(value) {
+  const phone = value.trim().replace(/^\+91[\s-]*/, "").replace(/[\s()-]/g, "");
+  return /^[0-9]{10}$/.test(phone) ? phone : "";
 }
 
 function iconMarkup(name, size = 17) {
@@ -1290,7 +1452,7 @@ function renderPublicPropertyCards(properties) {
     const ratePeriod = rates.find(rate => rate.price === lowest)?.period;
     return `<article class="public-property-card">
       <div class="public-property-cover ${escapeHtml(property.image)}"><span class="cover-house">${iconMarkup("building", 46)}</span><span class="availability-badge">${property.availableBeds} beds available</span></div>
-      <div class="public-property-body"><div class="listing-city">${escapeHtml(property.city)} · PG accommodation</div><h3>${escapeHtml(property.name)}</h3><p class="listing-location">${iconMarkup("building", 13)} ${escapeHtml(property.location)}</p><p class="listing-description">${escapeHtml(property.description)}</p><div class="amenity-list">${property.amenities.slice(0, 4).map(amenity => `<span>${escapeHtml(amenity)}</span>`).join("")}</div><div class="listing-price-row"><span>From <strong>${money(lowest || 0)}</strong> / ${ratePeriod === "day" ? "day" : "month"}</span><button class="button button-primary" data-view-property="${escapeHtml(property.id)}">See prices &amp; details ${iconMarkup("arrow-right", 14)}</button></div></div>
+      <div class="public-property-body"><div class="listing-city">${escapeHtml(property.city)} · PG accommodation</div><h3>${escapeHtml(property.name)}</h3><p class="listing-location">${iconMarkup("building", 13)} ${escapeHtml(property.location)}</p><p class="listing-description">${escapeHtml(property.description)}</p><div class="amenity-list">${property.amenities.slice(0, 4).map(amenity => `<span>${escapeHtml(amenity)}</span>`).join("")}</div><div class="listing-price-row"><span>${lowest === null ? "Rates unavailable" : `From <strong>${money(lowest)}</strong> / ${ratePeriod === "day" ? "day" : "month"}`}</span><button class="button button-primary" data-view-property="${escapeHtml(property.id)}">See prices &amp; details ${iconMarkup("arrow-right", 14)}</button></div></div>
     </article>`;
   }).join("");
 }
@@ -1319,7 +1481,7 @@ function renderPublicPropertyRates(property, selectedRateId) {
     </label>`).join("");
 }
 
-async function renderPublicProperty(moduleContent, property) {
+async function renderPublicProperty(moduleContent, property, onBack, onSignIn) {
   const defaultRate = property.rates[0];
   const canRequestStay = state.user?.role === "resident";
   setBreadcrumb(property.name);
@@ -1333,7 +1495,7 @@ async function renderPublicProperty(moduleContent, property) {
           ${canRequestStay ? `<div class="resident-account-summary"><strong>Requesting as ${escapeHtml(state.user.fullName)}</strong><small>${escapeHtml(state.user.email)} · ${escapeHtml(state.user.phone)}</small></div>` : `<div class="resident-account-summary"><strong>Resident account required</strong><small>Sign in or create a resident account to send a stay request.</small><button class="text-button" type="button" id="residentSignIn">Sign in / register ${iconMarkup("arrow-right", 14)}</button></div>`}
           <div class="request-date-row"><label>Move-in date<input name="moveIn" type="date" required min="${new Date().toISOString().slice(0, 10)}"></label><label>Stay length<input name="stayLength" type="number" min="${defaultRate?.minimumStay || 1}" max="365" value="${defaultRate?.minimumStay || 1}" required><small id="stayLengthUnit">${defaultRate?.period === "day" ? "Days" : "Months"}</small></label></div>
           <div id="selectedRateSummary" class="selected-rate-summary"></div>
-          <button class="button button-primary request-submit" type="submit" ${canRequestStay ? "" : "disabled"}>Request this stay ${iconMarkup("arrow-right", 15)}</button>
+          <button class="button button-primary request-submit" type="submit" ${canRequestStay && defaultRate ? "" : "disabled"}>Request this stay ${iconMarkup("arrow-right", 15)}</button>
           <p class="privacy-note">The owner reviews your request before confirming a room. No payment is collected now.</p>
         </form></section>
         <aside class="detail-side">
@@ -1343,6 +1505,10 @@ async function renderPublicProperty(moduleContent, property) {
       </div>
     </section>`;
   moduleContent.querySelector("#backToListings").addEventListener("click", () => {
+    if (onBack) {
+      onBack();
+      return;
+    }
     state.publicProperty = null;
     const routeUrl = new URL(window.location.href);
     routeUrl.searchParams.delete("property");
@@ -1351,11 +1517,18 @@ async function renderPublicProperty(moduleContent, property) {
     renderFindPG(moduleContent).catch(error => showToast(error.message, "error"));
   });
   const form = moduleContent.querySelector("#stayRequestForm");
-  moduleContent.querySelector("#residentSignIn")?.addEventListener("click", () => showAuthScreen("login", "resident"));
+  moduleContent.querySelector("#residentSignIn")?.addEventListener("click", () => {
+    if (onSignIn) onSignIn();
+    else showAuthScreen("login", "resident");
+  });
   const radios = Array.from(form.querySelectorAll('input[name="rateId"]'));
   function updateSelectedRate() {
-    const rate = property.rates.find(item => item.id === form.elements.rateId.value);
+    const rate = property.rates.find(item => item.id === form.elements.rateId?.value);
     radios.forEach(radio => radio.closest(".public-rate").classList.toggle("selected", radio.checked));
+    if (!rate) {
+      moduleContent.querySelector("#selectedRateSummary").textContent = "Rates are not available for this stay yet.";
+      return;
+    }
     form.elements.stayLength.min = String(rate.minimumStay);
     form.elements.stayLength.value = String(Math.max(Number(form.elements.stayLength.value) || rate.minimumStay, rate.minimumStay));
     moduleContent.querySelector("#stayLengthUnit").textContent = rate.period === "day" ? "Days" : "Months";
@@ -1485,7 +1658,7 @@ async function renderStaffWorkspace(moduleContent) {
         ${state.properties.length ? `<form id="staffInviteForm" class="staff-invite-form" novalidate>
           <label>Full name<input name="name" required minlength="2" maxlength="100" autocomplete="name" placeholder="Staff member's name"><small class="field-error" data-error-for="name" aria-live="polite"></small></label>
           <label>Email address<input name="email" type="email" required maxlength="254" autocomplete="email" placeholder="name@example.com"><small class="field-error" data-error-for="email" aria-live="polite"></small></label>
-          <label>Mobile number<input name="phone" type="tel" required maxlength="30" autocomplete="tel" placeholder="+91 phone number"><small class="field-error" data-error-for="phone" aria-live="polite"></small></label>
+          <label>Mobile number${phoneInputMarkup("Mobile number", true)}<small class="field-error" data-error-for="phone" aria-live="polite"></small></label>
           <label>Role / designation<input name="designation" required minlength="2" maxlength="100" placeholder="e.g. Property manager"><small class="field-error" data-error-for="designation" aria-live="polite"></small></label>
           <label>Property<select id="inviteProperty" name="propertyId" required>${state.properties.map(property => `<option value="${escapeHtml(property.id)}" ${property.id === selectedProperty ? "selected" : ""}>${escapeHtml(property.name)}</option>`).join("")}</select><small class="field-error" data-error-for="propertyId" aria-live="polite"></small></label>
           <button class="button button-primary" type="submit">Create invitation ${iconMarkup("arrow-right", 15)}</button>
@@ -1620,7 +1793,19 @@ async function renderStaffWorkspace(moduleContent) {
         form.dataset.staffId = member.id;
         form.elements.name.value = member.name;
         form.querySelector("#staffEditEmail").value = member.email;
-        form.elements.phone.value = member.phone || "";
+        const existingPhone = member.phone || "";
+        const digits = existingIndianPhoneDigits(existingPhone);
+        form.dataset.originalPhone = existingPhone;
+        form.dataset.originalDigits = digits;
+        form.elements.phone.value = digits;
+        form.elements.phone.disabled = false;
+        const legacyMessage = form.querySelector("#staffLegacyPhoneMessage");
+        const legacyControl = form.querySelector("#staffLegacyPhoneControl");
+        const hasLegacyPhone = Boolean(existingPhone && !digits);
+        legacyMessage.textContent = hasLegacyPhone ? `Current saved number: ${existingPhone}. Leave the new number blank to keep it.` : "";
+        legacyMessage.classList.toggle("hidden", !hasLegacyPhone);
+        legacyControl.classList.toggle("hidden", !hasLegacyPhone);
+        form.elements.removeLegacyPhone.checked = false;
         form.elements.designation.value = member.designation;
         form.querySelector("#staffEditProperties").innerHTML = state.properties.map(property => `
           <label class="staff-property-option"><input type="checkbox" name="propertyIds" value="${escapeHtml(property.id)}" ${member.properties.some(item => item.id === property.id) ? "checked" : ""}><span>${escapeHtml(property.name)}</span></label>`).join("");
@@ -1665,8 +1850,7 @@ async function renderStaffWorkspace(moduleContent) {
         if (input.name === "name" && value.length < 2) message = "Please enter your full name.";
         if (input.name === "email" && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) message = "Please enter a valid email address.";
         if (input.name === "phone") {
-          const digits = value.replace(/\D/g, "").length;
-          if (digits < 7 || digits > 15) message = "Enter a valid phone number.";
+          if (!/^[0-9]{10}$/.test(value)) message = "Enter a 10-digit mobile number.";
         }
         if (input.name === "designation" && value.length < 2) message = "Enter a staff role or designation.";
         if (input.name === "propertyId" && !value) message = "Choose a property.";
@@ -1686,6 +1870,7 @@ async function renderStaffWorkspace(moduleContent) {
         const inputs = [...form.querySelectorAll("input, select")];
         if (!inputs.every(validateField)) return;
         const payload = Object.fromEntries(new FormData(form).entries());
+        payload.phone = formatPhoneValue(payload.phone);
         const submitButton = form.querySelector('[type="submit"]');
         submitButton.disabled = true;
         submitButton.textContent = "Creating invitation…";
@@ -2525,6 +2710,7 @@ function setPage(page, { historyMode = "push" } = {}) {
   if (historyMode !== "none") {
     const url = new URL(window.location.href);
     url.searchParams.delete("auth");
+    url.searchParams.delete("role");
     url.searchParams.set("page", page);
     if (page !== "Find a PG") {
       url.searchParams.delete("property");
@@ -2688,12 +2874,34 @@ function bindAppEvents() {
     event.preventDefault();
     setPage("Overview");
   });
+  document.addEventListener("input", event => {
+    const input = event.target;
+    if (!input.matches(".phone-digits")) return;
+    const start = input.selectionStart;
+    const digitsBeforeCaret = input.value.slice(0, start).replace(/[^0-9]/g, "").length;
+    input.value = input.value.replace(/[^0-9]/g, "").slice(0, 10);
+    input.setSelectionRange(digitsBeforeCaret, digitsBeforeCaret);
+  }, true);
+  document.addEventListener("paste", event => {
+    const input = event.target;
+    if (!input.matches(".phone-digits")) return;
+    const text = event.clipboardData.getData("text").trim().replace(/^\+91[\s-]*/, "");
+    let digits = text.replace(/[^0-9]/g, "");
+    if (digits.length === 12 && digits.startsWith("91")) digits = digits.slice(2);
+    const start = input.selectionStart;
+    const end = input.selectionEnd;
+    const available = 10 - (input.value.length - (end - start));
+    event.preventDefault();
+    input.setRangeText(digits.slice(0, available), start, end, "end");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
   document.getElementById("leadForm").addEventListener("submit", async event => {
     event.preventDefault();
     const form = event.currentTarget;
     const releaseSubmit = beginFormSubmit(form, "Saving enquiry…");
     if (!releaseSubmit) return;
     const payload = Object.fromEntries(new FormData(form).entries());
+    payload.phone = formatPhoneValue(payload.phone);
     payload.propertyId = payload.property;
     try {
       const lead = await api("/api/leads", { method: "POST", body: JSON.stringify(payload) });
@@ -2888,6 +3096,9 @@ function bindAppEvents() {
   });
   document.getElementById("closeStaffProfile").addEventListener("click", () => document.getElementById("staffProfileDialog").close());
   document.getElementById("cancelStaffEdit").addEventListener("click", () => document.getElementById("staffEditDialog").close());
+  document.querySelector('#staffEditForm [name="removeLegacyPhone"]').addEventListener("change", event => {
+    document.querySelector('#staffEditForm [name="phone"]').disabled = event.currentTarget.checked;
+  });
   document.getElementById("staffEditForm").addEventListener("submit", async event => {
     event.preventDefault();
     const form = event.currentTarget;
@@ -2900,7 +3111,8 @@ function bindAppEvents() {
     }
     const body = {
       name: form.elements.name.value,
-      phone: form.elements.phone.value,
+      phone: form.elements.removeLegacyPhone.checked ? "" :
+        form.elements.phone.value === form.dataset.originalDigits ? form.dataset.originalPhone : formatPhoneValue(form.elements.phone.value),
       designation: form.elements.designation.value,
       propertyIds
     };
@@ -2934,7 +3146,7 @@ function bindAppEvents() {
       state.residents = [];
       state.finance = null;
       state.publicProperty = null;
-      showAuthScreen("login", "resident");
+      openHomeAuth();
     } catch (error) {
       showToast(error.message);
     }
@@ -3003,9 +3215,7 @@ async function loadApp() {
     state.user = session.user;
     state.csrfToken = session.csrfToken;
     if (!state.user) {
-      if (new URLSearchParams(window.location.search).get("auth") === "forgot") showForgotPasswordScreen();
-      else showAuthScreen("login", "resident");
-      bindAppEvents();
+      renderPublicRoute();
       return;
     }
     await loadWorkspace();
@@ -3016,6 +3226,7 @@ async function loadApp() {
 
 document.addEventListener("DOMContentLoaded", () => {
   hydrateLucideIcons();
+  bindAppEvents();
   document.getElementById("breadcrumbBack")?.addEventListener("click", () => {
     if (state.routeDetail) {
       state.publicProperty = null;
@@ -3046,10 +3257,8 @@ document.addEventListener("DOMContentLoaded", () => {
         history.replaceState({ page: nextPage }, "", `${routeUrl.pathname}${routeUrl.search}${routeUrl.hash}`);
       }
       setPage(nextPage, { historyMode: "none" });
-    } else if (new URLSearchParams(window.location.search).get("auth") === "forgot") {
-      showForgotPasswordScreen();
     } else {
-      showAuthScreen("login", "resident");
+      renderPublicRoute();
     }
   });
   if (window.location.pathname === "/staff/activate") {

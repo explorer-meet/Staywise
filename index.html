@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="theme-color" content="#f6f7f4">
+    <meta name="theme-color" content="#fbf6ef">
     <meta name="description" content="Manage your PG business and grow it from one platform.">
     <title>Staywise — PG management, made easier</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -115,7 +115,7 @@
       <p class="eyebrow">GROW YOUR PG</p><h2>Add a new enquiry</h2><p class="modal-description">Capture a prospect and keep every follow-up in one place.</p>
       <form id="leadForm" class="lead-form">
         <label>Prospect name<input name="name" required placeholder="Name" maxlength="100"></label>
-        <label>Phone number<input name="phone" required type="tel" placeholder="Phone number" maxlength="30"></label>
+        <label>Phone number<span class="phone-input"><span class="phone-prefix" aria-hidden="true">+91</span><input name="phone" class="phone-digits" type="tel" required inputmode="numeric" autocomplete="tel-national" maxlength="10" pattern="[0-9]{10}" placeholder="Enter 10-digit number" title="Enter a 10-digit mobile number" aria-label="Phone number" aria-description="Country code +91. Enter 10 digits."></span></label>
         <label>Interested property<select name="property" required><option value="" disabled selected>Select a PG</option></select></label>
         <label>Expected move-in<input name="moveIn" placeholder="DD MMM YYYY"></label>
         <div class="form-actions"><button type="button" class="button button-secondary" id="cancelLead">Cancel</button><button class="button button-primary" type="submit">Save enquiry <span data-lucide="arrow-right"></span></button></div>
@@ -169,7 +169,8 @@
       <form id="staffEditForm" class="lead-form">
         <label>Full name<input name="name" required minlength="2" maxlength="100"></label>
         <label>Email address<input id="staffEditEmail" type="email" disabled></label>
-        <label>Mobile number<input name="phone" type="tel" maxlength="30"></label>
+        <label>Mobile number<span class="phone-input"><span class="phone-prefix" aria-hidden="true">+91</span><input name="phone" class="phone-digits" type="tel" inputmode="numeric" autocomplete="tel-national" maxlength="10" pattern="[0-9]{10}" placeholder="Enter 10-digit number" title="Enter a 10-digit mobile number" aria-label="Mobile number" aria-description="Country code +91. Enter 10 digits or leave blank." aria-describedby="staffLegacyPhoneMessage"></span><small class="phone-help hidden" id="staffLegacyPhoneMessage"></small></label>
+        <label class="staff-legacy-phone-control hidden" id="staffLegacyPhoneControl"><input type="checkbox" name="removeLegacyPhone"> Remove the saved number</label>
         <label>Role / designation<input name="designation" required minlength="2" maxlength="100"></label>
         <fieldset class="staff-edit-properties"><legend>Property access</legend><div id="staffEditProperties"></div></fieldset>
         <p id="staffEditFeedback" class="auth-message hidden" role="alert"></p>

@@ -21,6 +21,8 @@ The database contains normalized tables for organizations, properties, residents
 
 ## What is included
 
+- A public home page at `/` with searchable published stays, amenity shortcuts, property details, booking guidance and links to sign in or register. The Staywise logo on the sign-in page returns home. Its contact email is a clearly marked sample and must be replaced with a real support address before launch.
+- Draft Privacy Policy and Terms of Service pages linked from the home footer. Tailor and review both documents, including contact details and retention practices, before launch.
 - Data-driven owner overview and analytics for occupancy, paid rent, due rent, recorded expenses, net rent after expenses, monthly trends, property/tenant summaries, recent transactions, upcoming move-ins and open service requests.
 - Platform administrator control center with searchable, paginated PG owner and listing directories; owner approval/rejection; activate/deactivate controls; safe PG archiving; platform status totals; and an auditable admin activity log. Archived PGs keep their resident and financial history.
 - Tenant and staff dashboards built from their own active stay/payment/service-request records and assigned work queue.
@@ -40,7 +42,8 @@ Real payment processing, verified gateway callbacks/refunds, real-time messaging
 
 ## Registration and sign-in
 
-- **PG owners** register with an organization name and email/password. A new owner is placed in a manual platform-review queue. They can create and edit private PG drafts, but cannot publish listings or invite staff until an administrator approves them.
+- Phone fields use a fixed `+91` prefix and accept 10 digits in the UI. A number is required for registration, enquiries and staff invitations; staff profile phone numbers can be cleared.
+- **PG owners** select the owner account type to see owner-specific setup guidance and register with an organization name and email/password. A new owner is placed in a manual platform-review queue. They can create and edit private PG drafts, but cannot publish listings or invite staff until an administrator approves them.
 - **Residents** self-register with an email/password, browse published PGs and send an account-linked stay request. A request is not a confirmed booking: the property owner must approve it and assign a room and bed before the resident portal is activated.
 - **Staff** are invited by an approved PG owner from Staff management. The invitation is bound to the staff member's email and property, expires after 48 hours, and can be used once to set a password of 12–128 characters. Staff set their permanent password during activation, then sign in to a staff-only workspace. Local development shows a private email preview with the activation link; no email is sent until a delivery provider is configured.
 - **Sign out** revokes the current server-side session. Sessions use an HTTP-only, same-site cookie and authenticated writes require a CSRF token.
