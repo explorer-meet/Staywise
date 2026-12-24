@@ -283,7 +283,7 @@ async function signInAsOwner(page, email = ownerEmail) {
 }
 
 async function signInAs(page, email, password) {
-  await page.goto("/");
+  await page.goto("/?auth=login");
   const form = page.locator("#authForm");
   await form.getByLabel("Email address").fill(email);
   await form.getByLabel("Password", { exact: true }).fill(password);
@@ -317,7 +317,7 @@ async function createInvitation(page, email) {
   const previousHref = await activationLink.count() ? await activationLink.getAttribute("href") : null;
   await form.getByLabel("Full name").fill("E2E Staff Member");
   await form.getByLabel("Email address").fill(email);
-  await form.getByLabel("Mobile number").fill("+1 555 0100");
+  await form.getByLabel("Mobile number").fill("9876543210");
   await form.getByLabel(/Role \/ designation/).fill("Property coordinator");
   await form.locator("#inviteProperty").selectOption(propertyId);
   await form.getByRole("button", { name: "Create invitation" }).click();
@@ -417,7 +417,7 @@ test.describe("owner-managed staff invitations", () => {
     await phoneInput.focus();
     await phoneInput.blur();
     await expect(phoneInput).toHaveAttribute("aria-invalid", "true");
-    await phoneInput.fill("+1 555 0100");
+    await phoneInput.fill("9876543210");
     await expect(phoneInput).toHaveAttribute("aria-invalid", "false");
     const created = await createInvitation(page, staffEmail);
     invitationId = created.id;
@@ -425,7 +425,7 @@ test.describe("owner-managed staff invitations", () => {
 
     await form.getByLabel("Full name").fill("E2E Staff Member");
     await form.getByLabel("Email address").fill(staffEmail);
-    await form.getByLabel("Mobile number").fill("+1 555 0100");
+    await form.getByLabel("Mobile number").fill("9876543210");
     await form.getByLabel(/Role \/ designation/).fill("Property coordinator");
     await form.locator("#inviteProperty").selectOption(propertyId);
     await form.getByRole("button", { name: "Create invitation" }).click();
@@ -742,7 +742,7 @@ test.describe("owner-managed staff invitations", () => {
         await seedSessionCookie(ownerOtherSession, account.userId);
       }
 
-      await page.goto("/");
+      await page.goto("/?auth=login");
       await page.getByRole("button", { name: /Forgot password/ }).click();
       const requestForm = page.locator("#passwordResetRequestForm");
       await requestForm.getByLabel("Email address").fill(account.email);

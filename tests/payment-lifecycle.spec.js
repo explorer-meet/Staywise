@@ -108,7 +108,7 @@ test.afterAll(async () => {
 });
 
 async function signIn(page, email) {
-  await page.goto("/");
+  await page.goto("/?auth=login");
   const form = page.locator("#authForm");
   await form.getByLabel("Email address").fill(email);
   await form.getByLabel("Password", { exact: true }).fill(password);

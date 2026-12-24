@@ -136,7 +136,7 @@ test("owner can correct records, manage stays and safely manage properties", asy
     await expect(page.locator("#confirmDialog")).toBeVisible();
     await page.locator("#confirmDialogAccept").click();
   };
-  await page.goto("/");
+  await page.goto("/?auth=login");
   await page.locator("#authForm").getByLabel("Email address").fill(ownerEmail);
   const loginPassword = page.locator('#authForm input[name="password"]');
   const passwordToggle = page.locator('#authForm [data-toggle-password="password"]');

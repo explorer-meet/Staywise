@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f6f7f4">
+    <meta name="description" content="Manage your PG business and grow it from one platform.">
+    <title>Staywise — PG management, made easier</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/styles.css">
+  </head>
+  <body>
+    <main class="auth-shell" id="authView"></main>
+    <div class="app-shell hidden" id="app">
+      <aside class="sidebar" id="sidebar">
+        <a class="brand" href="#" aria-label="Staywise home">
+          <span class="brand-mark"><span></span><span></span><span></span><span></span></span>
+          <span class="brand-name">staywise<span class="brand-period">.</span></span>
+        </a>
+        <div class="workspace-switcher">
+          <span class="workspace-avatar"></span>
+          <span class="workspace-copy"><strong></strong><small></small></span>
+          <span class="chevron" data-lucide="chevron-down"></span>
+        </div>
+        <div class="nav-label">WORKSPACE</div>
+        <nav class="primary-nav" aria-label="Main navigation">
+          <button class="nav-link active" data-page="Overview"><span class="nav-icon" data-lucide="chart"></span>Overview</button>
+          <button class="nav-link" data-page="Properties"><span class="nav-icon" data-lucide="building"></span>Properties <span class="nav-count"></span></button>
+          <button class="nav-link" data-page="Residents"><span class="nav-icon" data-lucide="users"></span>Residents</button>
+          <button class="nav-link" data-page="Bookings & leads"><span class="nav-icon" data-lucide="arrow-up-right"></span>Bookings &amp; leads <span class="nav-dot hidden"></span></button>
+          <button class="nav-link" data-page="Payments"><span class="nav-icon" data-lucide="wallet"></span>Payments</button>
+          <button class="nav-link" data-page="Operations"><span class="nav-icon" data-lucide="clipboard"></span>Operations <span class="nav-count alert-count hidden"></span></button>
+          <button class="nav-link" data-page="Rates & notices"><span class="nav-icon" data-lucide="settings"></span>Rates &amp; notices</button>
+          <div class="nav-label nav-label-spaced">GROW YOUR BUSINESS</div>
+          <button class="nav-link" data-page="Growth centre"><span class="nav-icon" data-lucide="sparkles"></span>Growth centre</button>
+          <button class="nav-link" data-page="Analytics"><span class="nav-icon" data-lucide="chart"></span>Analytics</button>
+          <div class="nav-label nav-label-spaced">MORE</div>
+          <button class="nav-link" data-page="Find a PG"><span class="nav-icon" data-lucide="search"></span>Find a PG</button>
+          <button class="nav-link" data-page="Resident app"><span class="nav-icon" data-lucide="heart"></span>Resident app</button>
+          <button class="nav-link" data-page="Staff workspace"><span class="nav-icon" data-lucide="users"></span>Staff workspace</button>
+          <button class="nav-link" data-page="Platform admin"><span class="nav-icon" data-lucide="shield"></span>Platform admin</button>
+        </nav>
+        <div class="sidebar-bottom">
+          <div class="help-card"><span class="help-spark" data-lucide="sparkles"></span><strong>Here to help</strong><p>Get a hand setting up your PG.</p><button class="text-button" id="helpButton">Visit help centre</button></div>
+          <button class="profile-button" id="profileButton">
+            <span class="profile-avatar"></span><span class="profile-copy"><strong></strong><small></small></span><span class="more" aria-hidden="true" data-lucide="more"></span>
+          </button>
+        </div>
+      </aside>
+
+      <main class="main-content">
+        <header class="topbar">
+          <button class="mobile-menu icon-button" id="menuButton" aria-label="Open menu"><span data-lucide="menu"></span></button>
+          <div class="breadcrumb"><span>Workspace</span><span class="crumb-slash">/</span><strong id="breadcrumbCurrent">Overview</strong></div>
+          <div class="topbar-actions">
+            <div class="date-picker"><span class="calendar-icon" data-lucide="calendar"></span><span></span><span class="chevron" data-lucide="chevron-down"></span></div>
+            <button class="icon-button notification-button" aria-label="Notifications"><span data-lucide="bell"></span></button>
+            <button class="avatar-small" id="accountButton" aria-label="Account"></button>
+          </div>
+        </header>
+        <div class="page-content" id="pageContent">
+          <section class="page-heading">
+            <div><p class="eyebrow"><span class="live-dot"></span></p><h1></h1><p class="heading-subtitle"></p></div>
+            <div class="heading-actions"><button class="button button-secondary" id="sharePageButton"><span data-lucide="arrow-up-right"></span> Share PG page</button><button class="button button-primary" id="addLeadButton"><span data-lucide="plus"></span> Add enquiry</button></div>
+          </section>
+
+          <section class="stats-grid" id="statsGrid" aria-label="Business summary"></section>
+          <section class="dashboard-grid">
+            <article class="card collection-card">
+              <div class="card-heading"><div><h2>Collections overview</h2><p>Money in, at a glance.</p></div><button class="select-button" id="collectionPeriod">Last 6 months <span data-lucide="chevron-down"></span></button></div>
+              <div class="collection-total"><strong></strong><span class="trend-pill" hidden></span><small></small></div>
+              <div class="chart-wrap" id="collectionChart" role="img" aria-label="Monthly collections trend chart"></div>
+            </article>
+            <article class="card tasks-card">
+              <div class="card-heading"><div><h2>Needs attention</h2><p>Items based on your current PG records.</p></div><span class="task-total"></span></div>
+              <div class="task-list" id="taskList"></div>
+              <button class="card-footer-link" data-page="Operations">View all tasks <span data-lucide="arrow-right"></span></button>
+            </article>
+          </section>
+          <section class="dashboard-grid lower-grid">
+            <article class="card property-card">
+              <div class="card-heading"><div><h2>Your properties</h2><p>Occupancy across your portfolio.</p></div><button class="plain-link" data-page="Properties">View all <span data-lucide="arrow-right"></span></button></div>
+              <div class="property-list" id="propertyList"></div>
+              <button class="add-property" id="addPropertyButton"><span data-lucide="plus"></span> Add a property</button>
+            </article>
+            <article class="card activity-card">
+              <div class="card-heading"><div><h2>Recent activity</h2><p>The latest from your PGs.</p></div><button class="icon-button dots-button" aria-label="More activity options"><span data-lucide="more"></span></button></div>
+              <div class="activity-list" id="activityList"></div>
+              <button class="card-footer-link" data-page="Operations">See all activity <span data-lucide="arrow-right"></span></button>
+            </article>
+          </section>
+          <section class="card lead-preview" id="leadPreview">
+            <div class="card-heading"><div><h2>Recent enquiries <span class="inline-count" id="leadCount"></span></h2><p>Latest enquiry records for your properties.</p></div><button class="plain-link" data-page="Bookings & leads">Open lead inbox <span data-lucide="arrow-right"></span></button></div>
+            <div class="lead-table-wrap"><table class="lead-table"><thead><tr><th>PROSPECT</th><th>PROPERTY</th><th>SOURCE</th><th>STAY OPTION</th><th>MOVE-IN</th><th>STATUS</th><th></th></tr></thead><tbody id="leadRows"></tbody></table></div>
+          </section>
+          <footer class="page-footer"><span>Made for better stays <span class="footer-heart" data-lucide="heart"></span></span><span>Staywise · Your business, growing.</span></footer>
+        </div>
+        <nav class="mobile-bottom-nav" aria-label="Mobile navigation">
+          <button class="mobile-nav-link active" data-page="Overview"><span data-lucide="chart"></span>Home</button>
+          <button class="mobile-nav-link" data-page="Properties"><span data-lucide="building"></span>Properties</button>
+          <button class="mobile-nav-link" data-page="Bookings & leads"><span data-lucide="arrow-up-right"></span>Leads<i></i></button>
+          <button class="mobile-nav-link" data-page="Operations"><span data-lucide="clipboard"></span>Tasks</button>
+          <button class="mobile-nav-link" data-page="Resident app"><span data-lucide="heart"></span>My stay</button>
+        </nav>
+      </main>
+      <div class="sidebar-scrim" id="sidebarScrim"></div>
+    </div>
+    <dialog class="modal" id="leadModal">
+      <form method="dialog" class="modal-close-form"><button class="modal-close" aria-label="Close dialog"><span data-lucide="close"></span></button></form>
+      <p class="eyebrow">GROW YOUR PG</p><h2>Add a new enquiry</h2><p class="modal-description">Capture a prospect and keep every follow-up in one place.</p>
+      <form id="leadForm" class="lead-form">
+        <label>Prospect name<input name="name" required placeholder="Name" maxlength="100"></label>
+        <label>Phone number<input name="phone" required type="tel" placeholder="Phone number" maxlength="30"></label>
+        <label>Interested property<select name="property" required><option value="" disabled selected>Select a PG</option></select></label>
+        <label>Expected move-in<input name="moveIn" placeholder="DD MMM YYYY"></label>
+        <div class="form-actions"><button type="button" class="button button-secondary" id="cancelLead">Cancel</button><button class="button button-primary" type="submit">Save enquiry <span data-lucide="arrow-right"></span></button></div>
+      </form>
+    </dialog>
+    <dialog class="modal" id="serviceRequestModal">
+      <form method="dialog" class="modal-close-form"><button class="modal-close" aria-label="Close dialog"><span data-lucide="close"></span></button></form>
+      <p class="eyebrow">YOUR STAY, MADE SIMPLE</p><h2>Raise a service request</h2><p class="modal-description">Tell your property team what you need. They’ll follow up with you.</p>
+      <form id="serviceRequestForm" class="lead-form">
+        <label>What do you need help with?<select name="category" required><option value="">Choose a category</option><option>Maintenance</option><option>Housekeeping</option><option>Food &amp; meals</option><option>Wi-Fi</option><option>Other</option></select></label>
+        <label>Short title<input name="subject" required maxlength="120" placeholder="Briefly describe the issue"></label>
+        <label>Tell us a little more<textarea name="message" required maxlength="1000" placeholder="Describe the issue or request"></textarea></label>
+        <label>How urgent is it?<select name="priority"><option value="normal">Normal — when convenient</option><option value="high">High — affecting my stay</option><option value="low">Low — not urgent</option></select></label>
+        <label class="request-access-option"><input name="accessPermission" type="checkbox" value="true"><span><strong>Staff may enter while I’m away</strong><small>Optional. You can leave this unticked and arrange a time with staff.</small></span></label>
+        <div class="form-actions"><button type="button" class="button button-secondary" id="cancelServiceRequest">Cancel</button><button class="button button-primary" type="submit">Send request <span data-lucide="arrow-right"></span></button></div>
+      </form>
+    </dialog>
+    <dialog class="modal" id="createPropertyModal">
+      <form method="dialog" class="modal-close-form"><button class="modal-close" aria-label="Close dialog"><span data-lucide="close"></span></button></form>
+      <p class="eyebrow">GROW YOUR PG</p><h2>Add a property</h2><p class="modal-description">Start with the basics. You can add pricing, amenities and notices next.</p>
+      <form id="createPropertyForm" class="lead-form">
+        <label>PG name<input name="name" required maxlength="100" placeholder="Property name"></label>
+        <label>Address or neighbourhood<input name="location" required maxlength="160" placeholder="Area or neighbourhood"></label>
+        <label>City<input name="city" required maxlength="80" placeholder="City"></label>
+        <label>Total beds<input name="capacity" type="number" min="1" max="10000" required placeholder="Number of beds"></label>
+        <label>Short description<textarea name="description" maxlength="1000" placeholder="Describe this property"></textarea></label>
+        <div class="form-actions"><button type="button" class="button button-secondary" id="cancelProperty">Cancel</button><button class="button button-primary" type="submit">Create private PG <span data-lucide="arrow-right"></span></button></div>
+      </form>
+    </dialog>
+    <dialog class="modal account-modal" id="accountDialog">
+      <form method="dialog" class="modal-close-form"><button class="modal-close" aria-label="Close dialog"><span data-lucide="close"></span></button></form>
+      <p class="eyebrow">YOUR ACCOUNT</p><h2 id="accountName"></h2><p class="modal-description" id="accountEmail"></p>
+      <p class="account-role" id="accountRole"></p>
+      <button class="button button-secondary account-change-password" id="changePasswordButton" type="button">Change password</button>
+      <button class="button button-secondary account-signout" id="signOutButton" type="button">Sign out</button>
+    </dialog>
+    <dialog class="modal account-modal" id="changePasswordDialog">
+      <form method="dialog" class="modal-close-form"><button class="modal-close" aria-label="Close dialog"><span data-lucide="close"></span></button></form>
+      <p class="eyebrow">ACCOUNT SECURITY</p><h2>Change your password</h2><p class="modal-description">Use 12–128 characters. Other active sessions will be signed out.</p>
+      <form id="changePasswordForm" class="lead-form">
+        <label>Current password<input name="currentPassword" type="password" required maxlength="128" autocomplete="current-password"></label>
+        <label>New password<input name="password" type="password" required minlength="12" maxlength="128" autocomplete="new-password"></label>
+        <label>Confirm new password<input name="confirmPassword" type="password" required minlength="12" maxlength="128" autocomplete="new-password"></label>
+        <p id="changePasswordFeedback" class="auth-message hidden" role="alert"></p>
+        <div class="form-actions"><button type="button" class="button button-secondary" id="cancelChangePassword">Cancel</button><button class="button button-primary" type="submit">Update password</button></div>
+      </form>
+    </dialog>
+    <dialog class="modal account-modal" id="staffEditDialog">
+      <form method="dialog" class="modal-close-form"><button class="modal-close" aria-label="Close dialog"><span data-lucide="close"></span></button></form>
+      <p class="eyebrow">STAFF MANAGEMENT</p><h2>Edit staff member</h2><p class="modal-description">Update profile information and property access. Account email stays bound to its verified login.</p>
+      <form id="staffEditForm" class="lead-form">
+        <label>Full name<input name="name" required minlength="2" maxlength="100"></label>
+        <label>Email address<input id="staffEditEmail" type="email" disabled></label>
+        <label>Mobile number<input name="phone" type="tel" maxlength="30"></label>
+        <label>Role / designation<input name="designation" required minlength="2" maxlength="100"></label>
+        <fieldset class="staff-edit-properties"><legend>Property access</legend><div id="staffEditProperties"></div></fieldset>
+        <p id="staffEditFeedback" class="auth-message hidden" role="alert"></p>
+        <div class="form-actions"><button type="button" class="button button-secondary" id="cancelStaffEdit">Cancel</button><button class="button button-primary" type="submit">Save changes</button></div>
+      </form>
+    </dialog>
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+    <script src="/lucide-icons.js" defer></script>
+    <script src="/app.js" defer></script>
+  </body>
+</html>
