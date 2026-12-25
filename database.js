@@ -5,7 +5,18 @@ const mysql = require("mysql2/promise");
 require("dotenv").config({ path: path.join(__dirname, ".env") });
 
 const MIGRATIONS_DIR = path.join(__dirname, "migrations");
+const BASE_RATE_IDS = ["day-with-food", "day-without-food", "month-with-food", "month-without-food"];
 let pool;
+
+function rateOptions(sharingTypes) {
+  return [...new Set(sharingTypes)].sort((a, b) => a - b).flatMap(sharingType => BASE_RATE_IDS.map(baseId => ({
+    id: sharingType === 1 ? baseId : `${sharingType}-${baseId}`,
+    sharingType,
+    label: baseId.startsWith("day-") ? "Day stay" : "Monthly stay",
+    foodIncluded: baseId.endsWith("with-food"),
+    period: baseId.startsWith("day-") ? "day" : "month"
+  })));
+}
 
 function requiredConfiguration() {
   const config = {
@@ -273,12 +284,20 @@ async function loadBusiness(options = {}) {
   const propertyIds = propertyRows.map(property => property.id);
   const propertyFilter = propertyIds.length ? `WHERE property_id IN ${sqlIn(propertyIds)}` : "WHERE 1 = 0";
   const propertyParams = propertyIds;
-  const [[amenityRows], [ruleRows], [rateRows], [noticeRows], [staffPropertyRows]] = await Promise.all([
+  const [[amenityRows], [ruleRows], [rateRows], [noticeRows], [staffPropertyRows], [roomSharingRows]] = await Promise.all([
     pool.query(`SELECT property_id, amenity FROM property_amenities ${propertyFilter} ORDER BY property_id, sort_order`, propertyParams),
     pool.query(`SELECT property_id, rule_text FROM property_house_rules ${propertyFilter} ORDER BY property_id, sort_order`, propertyParams),
     pool.query(`SELECT * FROM pricing_options ${propertyFilter} ORDER BY property_id, rate_id`, propertyParams),
     pool.query(`SELECT * FROM notices ${propertyFilter} ORDER BY updated_at DESC`, propertyParams),
-    pool.query(`SELECT staff_id, property_id FROM staff_properties ${propertyFilter} ORDER BY staff_id, property_id`, propertyParams)
+    pool.query(`SELECT staff_id, property_id FROM staff_properties ${propertyFilter} ORDER BY staff_id, property_id`, propertyParams),
+    pool.query(
+      `SELECT property_rooms.property_id, COUNT(property_room_beds.id) AS bed_count
+       FROM property_rooms
+       LEFT JOIN property_room_beds ON property_room_beds.room_id = property_rooms.id
+       ${propertyFilter.replace("property_id", "property_rooms.property_id")}
+       GROUP BY property_rooms.id, property_rooms.property_id`,
+      propertyParams
+    )
   ]);
   const staffIds = [...new Set(staffPropertyRows.map(row => row.staff_id))];
   const [staffRows] = staffIds.length
@@ -331,18 +350,37 @@ async function loadBusiness(options = {}) {
       fromStatus: row.from_status, toStatus: row.to_status, message: row.message, createdAt: isoDateTime(row.created_at)
     });
   }
-  const properties = propertyRows.map(row => ({
-    id: row.id, organizationId: row.organization_id, slug: row.slug, name: row.name, location: row.location, city: row.city, description: row.description,
-    occupied: Number(row.active_occupancy), capacity: Number(row.capacity), image: row.image, published: Boolean(row.published), active: Boolean(row.is_active),
-    archived: Boolean(row.archived_at), ownerActive: row.owner_status === "active",
-    amenities: amenityRows.filter(item => item.property_id === row.id).map(item => item.amenity),
-    houseRules: ruleRows.filter(item => item.property_id === row.id).map(item => item.rule_text),
-    rates: rateRows.filter(item => item.property_id === row.id).map(rate => ({
-      id: rate.rate_id, label: rate.label, foodIncluded: Boolean(rate.food_included), period: rate.period,
+  const properties = propertyRows.map(row => {
+    const storedRateRows = rateRows.filter(item => item.property_id === row.id);
+    const storedRates = new Map(storedRateRows.map(rate => [rate.rate_id, {
+      id: rate.rate_id, sharingType: Number(rate.rate_id.match(/^([1-9]\d*)-/)?.[1] || 1),
+      label: rate.label, foodIncluded: Boolean(rate.food_included), period: rate.period,
       enabled: Boolean(rate.enabled), price: Number(rate.price), deposit: Number(rate.deposit),
       minimumStay: Number(rate.minimum_stay), foodDetails: rate.food_details
-    }))
-  }));
+    }]));
+    const sharingTypes = [...new Set(roomSharingRows
+      .filter(room => room.property_id === row.id && Number(room.bed_count) > 0)
+      .map(room => Number(room.bed_count)))].sort((a, b) => a - b);
+    const storedSharingTypes = [...new Set([...storedRates.values()].map(rate => rate.sharingType))];
+    const allSharingTypes = [...new Set([...sharingTypes, ...storedSharingTypes])];
+    return {
+      id: row.id, organizationId: row.organization_id, slug: row.slug, name: row.name, location: row.location, city: row.city, description: row.description,
+      occupied: Number(row.active_occupancy), capacity: Number(row.capacity), image: row.image, published: Boolean(row.published), active: Boolean(row.is_active),
+      archived: Boolean(row.archived_at), ownerActive: row.owner_status === "active",
+      roomInventoryConfigured: Boolean(row.room_inventory_configured),
+      sharingTypes,
+      amenities: amenityRows.filter(item => item.property_id === row.id).map(item => item.amenity),
+      houseRules: ruleRows.filter(item => item.property_id === row.id).map(item => item.rule_text),
+      rates: rateOptions(allSharingTypes).map(option => ({
+        ...option,
+        enabled: storedRates.get(option.id)?.enabled || false,
+        price: storedRates.get(option.id)?.price || 0,
+        deposit: storedRates.get(option.id)?.deposit || 0,
+        minimumStay: storedRates.get(option.id)?.minimumStay || 1,
+        foodDetails: storedRates.get(option.id)?.foodDetails || ""
+      }))
+    };
+  });
   const [organizationRows] = options.organizationId
     ? await pool.execute("SELECT name FROM organizations WHERE id = ?", [options.organizationId])
     : [[]];
@@ -379,7 +417,8 @@ async function loadBusiness(options = {}) {
     stay,
     stayRequests: stayRequestRows.map(row => ({
       id: row.id, name: row.name, phone: row.phone, email: row.email,
-      propertyId: row.property_id, property: row.property_name, rateId: row.rate_id, rateLabel: row.rate_label,
+      propertyId: row.property_id, property: row.property_name, rateId: row.rate_id,
+      sharingType: Number(row.rate_id.match(/^([1-9]\d*)-/)?.[1] || 1), rateLabel: row.rate_label,
       foodIncluded: Boolean(row.food_included), billingPeriod: row.billing_period,
       pricePerPeriod: Number(row.price_per_period), deposit: Number(row.deposit), stayLength: Number(row.stay_length),
       estimatedTotal: Number(row.estimated_total), moveIn: row.move_in, status: row.status,
@@ -428,6 +467,200 @@ async function saveApplicationData(data, leads, organizationId) {
   await transaction(async connection => {
     await persistOrganizationBusiness(connection, data, organizationId);
     await persistOrganizationLeads(connection, leads, organizationId);
+  });
+}
+
+async function listOwnerPropertyRooms(propertyId, organizationId) {
+  const [rooms] = await pool.execute(
+    `SELECT property_rooms.id, property_rooms.room_label
+     FROM property_rooms
+     JOIN properties ON properties.id = property_rooms.property_id
+     WHERE property_rooms.property_id = ? AND properties.organization_id = ?
+     ORDER BY property_rooms.room_label`,
+    [propertyId, organizationId]
+  );
+  if (!rooms.length) {
+    const [owned] = await pool.execute("SELECT id FROM properties WHERE id = ? AND organization_id = ?", [propertyId, organizationId]);
+    if (!owned.length) return null;
+  }
+  const [beds] = rooms.length ? await pool.query(
+    `SELECT property_room_beds.id, property_room_beds.room_id, property_room_beds.bed_label,
+       property_room_beds.status,
+       (SELECT stays.id FROM stays
+        WHERE stays.property_id = property_rooms.property_id
+          AND stays.room = property_rooms.room_label
+          AND stays.bed = property_room_beds.bed_label
+          AND stays.status = 'active'
+        ORDER BY stays.start_date DESC LIMIT 1) AS active_stay_id,
+       (SELECT residents.full_name FROM stays
+        JOIN residents ON residents.id = stays.resident_id
+        WHERE stays.property_id = property_rooms.property_id
+          AND stays.room = property_rooms.room_label
+          AND stays.bed = property_room_beds.bed_label
+          AND stays.status = 'active'
+        ORDER BY stays.start_date DESC LIMIT 1) AS resident_name
+     FROM property_room_beds
+     JOIN property_rooms ON property_rooms.id = property_room_beds.room_id
+     WHERE property_rooms.property_id = ?
+     ORDER BY property_rooms.room_label, property_room_beds.bed_label`,
+    [propertyId]
+  ) : [[]];
+  return rooms.map(room => ({
+    id: room.id,
+    name: room.room_label,
+    beds: beds.filter(bed => bed.room_id === room.id).map(bed => ({
+      id: bed.id,
+      label: bed.bed_label,
+      status: bed.active_stay_id ? "occupied" : bed.status,
+      residentName: bed.resident_name || null,
+      stayId: bed.active_stay_id || null
+    }))
+  }));
+}
+
+async function createOwnerPropertyRoom(input) {
+  return transaction(async connection => {
+    const [owned] = await connection.execute(
+      "SELECT id FROM properties WHERE id = ? AND organization_id = ? FOR UPDATE",
+      [input.propertyId, input.organizationId]
+    );
+    if (!owned.length) return false;
+    await connection.execute(
+      "INSERT INTO property_rooms (id, property_id, room_label) VALUES (?, ?, ?)",
+      [input.id, input.propertyId, input.name]
+    );
+    await connection.execute("UPDATE properties SET room_inventory_configured = TRUE WHERE id = ?", [input.propertyId]);
+    return true;
+  });
+}
+
+async function getOwnerPropertyConfiguredBedCount(propertyId, organizationId) {
+  const [rows] = await pool.execute(
+    `SELECT COUNT(property_room_beds.id) AS bed_count
+     FROM properties
+     LEFT JOIN property_rooms ON property_rooms.property_id = properties.id
+     LEFT JOIN property_room_beds ON property_room_beds.room_id = property_rooms.id
+     WHERE properties.id = ? AND properties.organization_id = ?`,
+    [propertyId, organizationId]
+  );
+  return rows[0] ? Number(rows[0].bed_count) : null;
+}
+
+async function addOwnerRoomBeds(input) {
+  return transaction(async connection => {
+    const [rooms] = await connection.execute(
+      `SELECT property_rooms.id, property_rooms.property_id, properties.capacity
+       FROM property_rooms
+       JOIN properties ON properties.id = property_rooms.property_id
+       WHERE property_rooms.id = ? AND property_rooms.property_id = ?
+         AND properties.organization_id = ?
+       FOR UPDATE`,
+      [input.roomId, input.propertyId, input.organizationId]
+    );
+    if (!rooms.length) return false;
+    const [countRows] = await connection.execute(
+      `SELECT COUNT(*) AS bed_count FROM property_room_beds
+       JOIN property_rooms ON property_rooms.id = property_room_beds.room_id
+       WHERE property_rooms.property_id = ?`,
+      [input.propertyId]
+    );
+    const [propertyRows] = await connection.execute(
+      "SELECT capacity FROM properties WHERE id = ? FOR UPDATE",
+      [input.propertyId]
+    );
+    const currentCount = Number(countRows[0].bed_count);
+    if (currentCount + input.beds.length > Number(propertyRows[0].capacity)) {
+      throw new Error(`This property has capacity for ${Number(propertyRows[0].capacity) - currentCount} more configured beds.`);
+    }
+    for (const bed of input.beds) {
+      await connection.execute(
+        "INSERT INTO property_room_beds (id, room_id, bed_label) VALUES (?, ?, ?)",
+        [bed.id, input.roomId, bed.label]
+      );
+    }
+    await connection.execute(
+      "UPDATE properties SET room_inventory_configured = TRUE WHERE id = ?",
+      [input.propertyId]
+    );
+    return true;
+  });
+}
+
+async function setOwnerRoomBedStatus(input) {
+  const [beds] = await pool.execute(
+    `SELECT property_room_beds.id, property_room_beds.status,
+       EXISTS(SELECT 1 FROM stays
+         JOIN property_rooms ON property_rooms.property_id = stays.property_id
+         WHERE property_rooms.id = property_room_beds.room_id
+           AND property_rooms.room_label = stays.room
+           AND property_room_beds.bed_label = stays.bed
+           AND stays.status = 'active') AS occupied
+     FROM property_room_beds
+     JOIN property_rooms ON property_rooms.id = property_room_beds.room_id
+     JOIN properties ON properties.id = property_rooms.property_id
+     WHERE property_room_beds.id = ? AND properties.organization_id = ?`,
+    [input.bedId, input.organizationId]
+  );
+  if (!beds.length) return false;
+  if (beds[0].occupied) {
+    const error = new Error("An occupied bed cannot be changed. End or transfer its active stay first.");
+    error.statusCode = 409;
+    throw error;
+  }
+  await pool.execute("UPDATE property_room_beds SET status = ? WHERE id = ?", [input.status, input.bedId]);
+  return true;
+}
+
+async function deleteOwnerRoomBed(bedId, organizationId) {
+  return transaction(async connection => {
+    const [beds] = await connection.execute(
+      `SELECT property_room_beds.id, property_rooms.property_id,
+         property_rooms.room_label, property_room_beds.bed_label
+       FROM property_room_beds
+       JOIN property_rooms ON property_rooms.id = property_room_beds.room_id
+       JOIN properties ON properties.id = property_rooms.property_id
+       WHERE property_room_beds.id = ? AND properties.organization_id = ?
+       FOR UPDATE`,
+      [bedId, organizationId]
+    );
+    if (!beds.length) return false;
+    const bed = beds[0];
+    const [stays] = await connection.execute(
+      "SELECT id FROM stays WHERE property_id = ? AND room = ? AND bed = ? LIMIT 1",
+      [bed.property_id, bed.room_label, bed.bed_label]
+    );
+    if (stays.length) {
+      const error = new Error("This bed has stay history and cannot be deleted.");
+      error.statusCode = 409;
+      throw error;
+    }
+    await connection.execute("DELETE FROM property_room_beds WHERE id = ?", [bedId]);
+    return true;
+  });
+}
+
+async function deleteOwnerPropertyRoom(roomId, organizationId) {
+  return transaction(async connection => {
+    const [rooms] = await connection.execute(
+      `SELECT property_rooms.id, property_rooms.property_id, property_rooms.room_label
+       FROM property_rooms
+       JOIN properties ON properties.id = property_rooms.property_id
+       WHERE property_rooms.id = ? AND properties.organization_id = ?
+       FOR UPDATE`,
+      [roomId, organizationId]
+    );
+    if (!rooms.length) return false;
+    const [stays] = await connection.execute(
+      "SELECT id FROM stays WHERE property_id = ? AND room = ? LIMIT 1",
+      [rooms[0].property_id, rooms[0].room_label]
+    );
+    if (stays.length) {
+      const error = new Error("This room has stay history and cannot be deleted.");
+      error.statusCode = 409;
+      throw error;
+    }
+    await connection.execute("DELETE FROM property_rooms WHERE id = ?", [roomId]);
+    return true;
   });
 }
 
@@ -1818,6 +2051,16 @@ async function updateOwnerStay(input) {
       [stay.property_id, input.room, input.bed, input.id]
     );
     if (occupied.length) throw staffInvitationError("That room and bed are already occupied.", 409);
+    const [configuredBeds] = await connection.execute(
+      `SELECT property_room_beds.status FROM property_room_beds
+       JOIN property_rooms ON property_rooms.id = property_room_beds.room_id
+       WHERE property_rooms.property_id = ? AND property_rooms.room_label = ?
+         AND property_room_beds.bed_label = ? LIMIT 1`,
+      [stay.property_id, input.room, input.bed]
+    );
+    if (configuredBeds.length && configuredBeds[0].status !== "available") {
+      throw staffInvitationError("That bed is not available for assignment.", 409);
+    }
     const [[occupancy]] = await connection.execute(
       "SELECT COUNT(*) AS active_stays FROM stays WHERE property_id = ? AND status = 'active'",
       [stay.property_id]
@@ -1955,6 +2198,18 @@ async function decideStayRequest(input) {
       error.statusCode = 409;
       throw error;
     }
+    const [configuredBeds] = await connection.execute(
+      `SELECT property_room_beds.status FROM property_room_beds
+       JOIN property_rooms ON property_rooms.id = property_room_beds.room_id
+       WHERE property_rooms.property_id = ? AND property_rooms.room_label = ?
+         AND property_room_beds.bed_label = ? LIMIT 1`,
+      [request.property_id, input.room, input.bed]
+    );
+    if (configuredBeds.length && configuredBeds[0].status !== "available") {
+      const error = new Error("That bed is not available for assignment.");
+      error.statusCode = 409;
+      throw error;
+    }
     const [residents] = await connection.execute("SELECT id FROM residents WHERE user_id = ? FOR UPDATE", [request.resident_user_id]);
     if (!residents[0]) {
       const error = new Error("The resident account is not linked to a resident record.");
@@ -2017,6 +2272,13 @@ module.exports = {
   saveBusiness,
   saveLeads,
   saveApplicationData,
+  listOwnerPropertyRooms,
+  createOwnerPropertyRoom,
+  getOwnerPropertyConfiguredBedCount,
+  addOwnerRoomBeds,
+  setOwnerRoomBedStatus,
+  deleteOwnerRoomBed,
+  deleteOwnerPropertyRoom,
   findAuthUserByEmail,
   findAuthUserById,
   createAuthSession,

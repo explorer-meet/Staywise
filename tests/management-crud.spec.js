@@ -278,8 +278,59 @@ test("owner can correct records, manage stays and safely manage properties", asy
   const [updatedResident] = await connection.execute("SELECT full_name FROM residents WHERE id = ?", [residentProfileId]);
   expect(updatedResident[0].full_name).toBe("Updated E2E Resident");
 
+  await page.locator('.nav-link[data-page="Properties"]').click();
+  await page.locator("#propertySelect").selectOption(propertyId);
+  await page.getByRole("button", { name: "Add room", exact: true }).click();
+  await page.locator("[data-room-create-form] input[name='name']").fill("B2");
+  await page.locator("[data-room-create-form]").getByRole("button", { name: "Create room" }).click();
+  await expect(page.locator("[data-room-select]")).toContainText("B2");
+  await page.locator("[data-bed-form-toggle]").click();
+  await page.locator("[data-bed-create-form] input[name='labels']").fill("2, 3, 4");
+  await page.locator("[data-bed-create-form]").getByRole("button", { name: "Add beds" }).click();
+  await expect(page.locator(".room-bed-card.bed-occupied")).toContainText("Updated E2E Resident");
+  await expect(page.locator(".room-bed-card.bed-available").filter({ hasText: "Bed 3" })).toBeVisible();
+  await expect(page.locator(".room-bed-panel .room-bed-heading")).toContainText("3 sharing");
+  await expect(page.locator(".room-inventory-summary")).toContainText("3 sharing");
+  await page.locator('[data-room-sharing-filter="3"]').click();
+  await expect(page.locator('[data-room-sharing-filter="3"]')).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(".room-selector-item")).toHaveCount(1);
+  await page.locator('[data-room-sharing-filter="all"]').click();
+  await expect(page.locator('[data-room-sharing-filter="all"]')).toHaveAttribute("aria-pressed", "true");
+  const [occupiedInventoryBed] = await connection.execute(
+    `SELECT property_room_beds.id FROM property_room_beds
+     JOIN property_rooms ON property_rooms.id = property_room_beds.room_id
+     WHERE property_rooms.property_id = ? AND property_rooms.room_label = 'B2'
+       AND property_room_beds.bed_label = '2'`,
+    [propertyId]
+  );
+  const occupiedBedStatus = await page.evaluate(async bedId => {
+    const response = await fetch(`/api/property-beds/${encodeURIComponent(bedId)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", "X-CSRF-Token": state.csrfToken },
+      body: JSON.stringify({ status: "maintenance" })
+    });
+    return response.status;
+  }, occupiedInventoryBed[0].id);
+  expect(occupiedBedStatus).toBe(409);
+  await page.getByLabel("Bed 3 status").selectOption("maintenance");
+  await expect(page.locator(".room-bed-card.bed-maintenance").filter({ hasText: "Bed 3" })).toBeVisible();
+  const capacityConflict = await page.evaluate(async property => {
+    const response = await fetch(`/api/properties/${encodeURIComponent(property)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", "X-CSRF-Token": state.csrfToken },
+      body: JSON.stringify({ capacity: 1 })
+    });
+    return response.status;
+  }, propertyId);
+  expect(capacityConflict).toBe(409);
+  await page.locator('.nav-link[data-page="Residents"]').click();
+
   await page.locator('.nav-link[data-page="Payments"]').click();
   const paymentCreateForm = page.locator("#recordPaymentForm");
+  await expect(paymentCreateForm.locator('[name="amount"]')).toHaveCSS("min-height", "44px");
+  await expect(paymentCreateForm.locator('[name="stayId"]')).toHaveCSS("min-height", "44px");
+  await expect(paymentCreateForm.locator('[name="amount"]')).toHaveCSS("border-radius", "10px");
+  await expect(paymentCreateForm.locator('[name="stayId"]')).toHaveCSS("font-size", "14px");
   await paymentCreateForm.getByLabel("Resident stay").selectOption(stayId);
   await paymentCreateForm.getByLabel("Amount").fill("700");
   await paymentCreateForm.getByLabel("Reference / note").fill("New test payment");
@@ -380,31 +431,96 @@ test("owner can correct records, manage stays and safely manage properties", asy
   const propertySearch = page.locator("#propertySearch");
   await propertySearch.fill("E2E Empty Property");
   await expect(page.locator("#propertySearchCount")).toContainText("1 matching");
-  await expect(page.locator("[data-property-search]").filter({ hasText: "E2E Empty Property" })).toBeVisible();
-  await expect(page.locator("[data-property-search]").filter({ hasText: "E2E Managed Property" })).toBeHidden();
+  await expect(page.locator("#propertySelect option")).toHaveCount(1);
+  await expect(page.locator("#propertySelect")).toHaveValue(emptyPropertyId);
   await expect.poll(() => page.evaluate(() => new URLSearchParams(location.search).get("propertySearch"))).toBe("E2E Empty Property");
   await propertySearch.fill("property does not exist");
-  await expect(page.locator("#propertySearchEmpty")).toBeVisible();
+  await expect(page.locator("#propertySelect")).toBeDisabled();
+  await expect(page.locator(".property-filter-empty")).toHaveCount(0);
+  await expect(page.locator("#propertySearchCount")).toContainText("0 matching");
   await propertySearch.fill("");
-  const usedPropertyCard = page.locator("[data-property-search]").filter({ hasText: "E2E Managed Property" });
-  await usedPropertyCard.locator("[data-property-toggle]").click();
+  await page.locator("#propertySelect").selectOption(propertyId);
+  await expect(page.locator("#selectedPropertyName")).toHaveText("E2E Managed Property");
+  await expect(page.locator(".room-bed-card.bed-available").filter({ hasText: "Bed 2" })).toBeVisible();
+  await expect(page.locator(".room-bed-card.bed-maintenance").filter({ hasText: "Bed 3" })).toBeVisible();
+  await page.locator(".property-detail-panel [data-property-settings]").click();
+  await expect(page.locator("#breadcrumbCurrent")).toHaveText("Rates & notices");
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await expect(page.locator(".stay-pricing-card")).toHaveCount(2);
+  await expect(page.locator('#ratesForm [data-sharing-type="4"]')).toHaveCount(0);
+  const dailyMealToggle = page.locator('[data-meal-toggle="day"]');
+  await expect(dailyMealToggle).not.toBeChecked();
+  await expect(dailyMealToggle.locator("xpath=..")).toHaveText("Meals");
+  await expect(dailyMealToggle.locator("xpath=..").locator("small")).toHaveCount(0);
+  const dailyNoMealRate = page.locator('[data-rate-id="3-day-without-food"]');
+  await expect(dailyNoMealRate.locator('[name="price"]')).toHaveAttribute("placeholder", "0");
+  await expect(dailyNoMealRate.locator('[name="deposit"]')).toHaveCSS("min-height", "44px");
+  await expect(dailyNoMealRate.locator('[name="minimumStay"]')).toHaveCSS("min-height", "44px");
+  await dailyNoMealRate.locator('[name="price"]').fill("9000");
+  await dailyNoMealRate.locator('[name="enabled"]').check();
+  await dailyMealToggle.locator("xpath=..").click();
+  await expect(dailyMealToggle).toBeChecked();
+  const dailyMealRate = page.locator('[data-rate-id="3-day-with-food"]');
+  await dailyMealRate.locator('[name="price"]').fill("11000");
+  await dailyMealRate.locator('[name="enabled"]').check();
+  await dailyMealRate.locator("details").evaluate(details => { details.open = true; });
+  await dailyMealRate.locator('[name="foodDetails"]').fill("Breakfast and dinner");
+  await dailyMealToggle.locator("xpath=..").click();
+  await expect(dailyMealToggle).not.toBeChecked();
+  await expect(dailyMealRate.locator('[name="price"]')).toHaveValue("11000");
+  const monthlyMealToggle = page.locator('[data-meal-toggle="month"]');
+  await expect(monthlyMealToggle).not.toBeChecked();
+  const monthlyThreeShareRate = page.locator('[data-rate-id="3-month-without-food"]');
+  await monthlyThreeShareRate.locator('[name="price"]').fill("21000");
+  await monthlyThreeShareRate.locator('[name="enabled"]').check();
+  await page.locator("#ratesForm").getByRole("button", { name: "Save pricing" }).click();
+  await expect(page.locator("#toast")).toContainText("Pricing saved");
+  const [savedRateRows] = await connection.execute(
+    "SELECT rate_id, price, enabled FROM pricing_options WHERE property_id = ?",
+    [propertyId]
+  );
+  expect(savedRateRows).toHaveLength(8);
+  expect(savedRateRows).toContainEqual(expect.objectContaining({ rate_id: "3-day-without-food", price: 9000, enabled: 1 }));
+  expect(savedRateRows).toContainEqual(expect.objectContaining({ rate_id: "3-day-with-food", price: 11000, enabled: 1 }));
+  expect(savedRateRows).toContainEqual(expect.objectContaining({ rate_id: "3-month-without-food", price: 21000, enabled: 1 }));
+  const publishProperty = await page.evaluate(async property => {
+    const response = await fetch(`/api/properties/${encodeURIComponent(property)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", "X-CSRF-Token": state.csrfToken },
+      body: JSON.stringify({ published: true })
+    });
+    return response.status;
+  }, propertyId);
+  expect(publishProperty).toBe(200);
+  await page.locator('.nav-link[data-page="Find a PG"]').click();
+  await page.locator("#publicSearchForm input[name='q']").fill("E2E Managed Property");
+  await page.locator("#publicSearchForm").getByRole("button", { name: "Search PGs" }).click();
+  await page.locator('[data-view-property]').click();
+  await expect(page.locator("#publicSharingType")).toBeVisible();
+  await page.locator("#publicSharingType").selectOption("3");
+  await expect(page.locator(".public-rates")).toContainText("Monthly Stay");
+  await expect(page.locator(".public-rates")).toContainText("₹21,000");
+  await expect(page.locator(".public-rate input[type='number']")).toHaveCount(0);
+  await page.locator('.nav-link[data-page="Properties"]').click();
+  await page.locator("#propertySelect").selectOption(propertyId);
+  await page.locator(".property-detail-panel [data-property-toggle]").click();
   await acceptConfirmation();
-  await expect(usedPropertyCard.locator("[data-property-toggle]")).toHaveText("Activate");
+  await expect(page.locator(".property-detail-panel [data-property-toggle]")).toHaveAttribute("aria-label", "Activate E2E Managed Property");
   const [deactivated] = await connection.execute("SELECT is_active, published FROM properties WHERE id = ?", [propertyId]);
   expect(Boolean(deactivated[0].is_active)).toBe(false);
   expect(Boolean(deactivated[0].published)).toBe(false);
   const unavailableListing = await page.request.get(`/api/public/properties/management-${propertyId}`);
   expect(unavailableListing.status()).toBe(404);
-  await usedPropertyCard.locator("[data-property-delete]").click();
+  await page.locator(".property-detail-panel [data-property-delete]").click();
   await acceptConfirmation();
   await expect(page.locator("#toast")).toContainText("linked business or historical records");
   const [preservedProperty] = await connection.execute("SELECT id FROM properties WHERE id = ?", [propertyId]);
   expect(preservedProperty).toHaveLength(1);
 
-  const emptyPropertyCard = page.locator("[data-property-search]").filter({ hasText: "E2E Empty Property" });
-  await emptyPropertyCard.locator("[data-property-delete]").click();
+  await page.locator("#propertySelect").selectOption(emptyPropertyId);
+  await page.locator(".property-detail-panel [data-property-delete]").click();
   await acceptConfirmation();
-  await expect(page.locator(`[data-property-search*="E2E Empty Property"]`)).toHaveCount(0);
+  await expect(page.locator("#propertySelect option")).toHaveCount(1);
   const [deletedProperty] = await connection.execute("SELECT id FROM properties WHERE id = ?", [emptyPropertyId]);
   expect(deletedProperty).toHaveLength(0);
   expect(pageErrors).toEqual([]);

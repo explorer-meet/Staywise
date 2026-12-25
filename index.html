@@ -19,10 +19,16 @@
           <span class="brand-mark"><span></span><span></span><span></span><span></span></span>
           <span class="brand-name">staywise<span class="brand-period">.</span></span>
         </a>
-        <div class="workspace-switcher">
-          <span class="workspace-avatar"></span>
-          <span class="workspace-copy"><strong></strong><small></small></span>
-          <span class="chevron" data-lucide="chevron-down"></span>
+        <div class="workspace-selector" id="workspaceSelector">
+          <button class="workspace-switcher" id="workspaceSwitcher" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="workspaceMenu">
+            <span class="workspace-avatar"></span>
+            <span class="workspace-copy"><strong></strong><small></small></span>
+            <span class="chevron" data-lucide="chevron-down"></span>
+          </button>
+          <section class="workspace-menu" id="workspaceMenu" aria-label="Workspace shortcuts" hidden>
+            <div class="workspace-menu-heading"><span>ACTIVE WORKSPACE</span><strong id="workspaceMenuTitle"></strong><small id="workspaceMenuDescription"></small></div>
+            <div class="workspace-menu-options" id="workspaceMenuOptions"></div>
+          </section>
         </div>
         <div class="nav-label">WORKSPACE</div>
         <nav class="primary-nav" aria-label="Main navigation">
@@ -38,13 +44,25 @@
           <button class="nav-link" data-page="Analytics"><span class="nav-icon" data-lucide="chart"></span>Analytics</button>
           <div class="nav-label nav-label-spaced">MORE</div>
           <button class="nav-link" data-page="Find a PG"><span class="nav-icon" data-lucide="search"></span>Find a PG</button>
-          <button class="nav-link" data-page="Resident app"><span class="nav-icon" data-lucide="heart"></span>Resident app</button>
+          <button class="nav-link" data-page="Resident app"><span class="nav-icon" data-lucide="heart"></span>My Stay</button>
+          <button class="nav-link" data-page="Room details"><span class="nav-icon" data-lucide="door"></span>Room details</button>
+          <button class="nav-link" data-page="Rent &amp; payments"><span class="nav-icon" data-lucide="wallet"></span>Rent &amp; payments</button>
+          <button class="nav-link" data-page="Maintenance"><span class="nav-icon" data-lucide="wrench"></span>Maintenance</button>
+          <button class="nav-link services-dropdown-toggle" id="residentServicesToggle" type="button" aria-expanded="false" aria-controls="residentServicesMenu">
+            <span class="nav-icon" data-lucide="sparkles"></span>Services<span class="services-dropdown-chevron" data-lucide="chevron-down"></span>
+          </button>
+          <div class="resident-services-menu" id="residentServicesMenu" hidden>
+            <button class="nav-link resident-service-link service-nav-food" data-page="Food"><span class="nav-icon" data-lucide="sparkles"></span>Food</button>
+            <button class="nav-link resident-service-link service-nav-laundry" data-page="Laundry"><span class="nav-icon" data-lucide="clipboard"></span>Laundry</button>
+            <button class="nav-link resident-service-link service-nav-visitors" data-page="Visitors"><span class="nav-icon" data-lucide="users"></span>Visitors</button>
+            <button class="nav-link resident-service-link service-nav-emergency" data-page="Emergency SOS"><span class="nav-icon" data-lucide="shield"></span>Emergency SOS</button>
+          </div>
           <button class="nav-link" data-page="Staff workspace"><span class="nav-icon" data-lucide="users"></span>Staff workspace</button>
           <button class="nav-link" data-page="Platform admin"><span class="nav-icon" data-lucide="shield"></span>Platform admin</button>
         </nav>
         <div class="sidebar-bottom">
-          <div class="help-card"><span class="help-spark" data-lucide="sparkles"></span><strong>Here to help</strong><p>Get a hand setting up your PG.</p><button class="text-button" id="helpButton">Visit help centre</button></div>
-          <button class="profile-button" id="profileButton">
+          <div class="help-card"><span class="help-spark" data-lucide="sparkles"></span><strong>Here to help</strong><p>Get a hand setting up your PG.</p><button class="text-button" id="helpButton" type="button" aria-haspopup="dialog" aria-controls="helpDialog">Open quick guide <span data-lucide="arrow-right"></span></button></div>
+          <button class="profile-button" id="profileButton" type="button" aria-haspopup="dialog" aria-controls="accountDialog" title="Open account settings">
             <span class="profile-avatar"></span><span class="profile-copy"><strong></strong><small></small></span><span class="more" aria-hidden="true" data-lucide="more"></span>
           </button>
         </div>
@@ -58,7 +76,7 @@
             <div class="breadcrumb"><span>Workspace</span><span class="crumb-slash">/</span><strong id="breadcrumbCurrent">Overview</strong><span id="breadcrumbDetailSeparator" class="crumb-slash hidden">/</span><strong id="breadcrumbDetail" class="hidden"></strong></div>
           </div>
           <div class="topbar-actions">
-            <div class="date-picker"><span class="calendar-icon" data-lucide="calendar"></span><span></span><span class="chevron" data-lucide="chevron-down"></span></div>
+            <label class="date-picker" id="datePicker"><span class="calendar-icon" data-lucide="calendar"></span><span id="globalMonthLabel"></span><span class="chevron" data-lucide="chevron-down"></span><input id="globalMonthPicker" type="month" aria-label="Select reporting month"></label>
             <button class="icon-button notification-button" aria-label="Notifications"><span data-lucide="bell"></span></button>
             <button class="avatar-small" id="accountButton" aria-label="Account"></button>
           </div>
@@ -72,19 +90,20 @@
           <section class="stats-grid" id="statsGrid" aria-label="Business summary"></section>
           <section class="dashboard-grid">
             <article class="card collection-card">
-              <div class="card-heading"><div><h2>Collections overview</h2><p>Money in, at a glance.</p></div><button class="select-button" id="collectionPeriod">Last 6 months <span data-lucide="chevron-down"></span></button></div>
-              <div class="collection-total"><strong></strong><span class="trend-pill" hidden></span><small></small></div>
+              <div class="card-heading"><div><h2>Collections overview</h2><p>Money in, at a glance.</p></div><label class="sr-only" for="collectionPeriod">Collections chart period</label><select class="select-button" id="collectionPeriod" aria-label="Collections chart period"><option value="6" selected>Last 6 months</option><option value="12">Last 12 months</option></select></div>
+              <div class="collection-total"><span class="collection-total-icon" aria-hidden="true" data-lucide="wallet"></span><strong></strong><span class="trend-pill" hidden></span><small></small></div>
               <div class="chart-wrap" id="collectionChart" role="img" aria-label="Monthly collections trend chart"></div>
             </article>
             <article class="card tasks-card">
-              <div class="card-heading"><div><h2>Needs attention</h2><p>Items based on your current PG records.</p></div><span class="task-total"></span></div>
-              <div class="task-list" id="taskList"></div>
+              <div class="card-heading"><button class="task-card-toggle" id="taskCardToggle" type="button" aria-expanded="false" aria-controls="taskList"><span class="task-card-heading-copy"><span class="task-card-title" role="heading" aria-level="2">Needs attention</span><span class="task-card-description">Items based on your current PG records.</span></span><span class="task-card-chevron" aria-hidden="true" data-lucide="chevron-down"></span></button><span class="task-total"></span></div>
+              <div class="task-list" id="taskList" hidden></div>
               <button class="card-footer-link" data-page="Operations">View all tasks <span data-lucide="arrow-right"></span></button>
             </article>
           </section>
           <section class="dashboard-grid lower-grid">
             <article class="card property-card">
               <div class="card-heading"><div><h2>Your properties</h2><p>Occupancy across your portfolio.</p></div><button class="plain-link" data-page="Properties">View all <span data-lucide="arrow-right"></span></button></div>
+              <div class="portfolio-inventory-summary" id="propertyInventorySummary" aria-label="Portfolio bed availability"></div>
               <div class="property-list" id="propertyList"></div>
               <button class="add-property" id="addPropertyButton"><span data-lucide="plus"></span> Add a property</button>
             </article>
@@ -105,7 +124,7 @@
           <button class="mobile-nav-link" data-page="Properties"><span data-lucide="building"></span>Properties</button>
           <button class="mobile-nav-link" data-page="Bookings & leads"><span data-lucide="arrow-up-right"></span>Leads<i></i></button>
           <button class="mobile-nav-link" data-page="Operations"><span data-lucide="clipboard"></span>Tasks</button>
-          <button class="mobile-nav-link" data-page="Resident app"><span data-lucide="heart"></span>My stay</button>
+          <button class="mobile-nav-link" data-page="Resident app"><span data-lucide="heart"></span>My Stay</button>
         </nav>
       </main>
       <div class="sidebar-scrim" id="sidebarScrim"></div>
@@ -123,14 +142,16 @@
     </dialog>
     <dialog class="modal" id="serviceRequestModal">
       <form method="dialog" class="modal-close-form"><button class="modal-close" aria-label="Close dialog"><span data-lucide="close"></span></button></form>
-      <p class="eyebrow">YOUR STAY, MADE SIMPLE</p><h2>Raise a service request</h2><p class="modal-description">Tell your property team what you need. They’ll follow up with you.</p>
+      <div class="service-request-intro"><span class="service-request-intro-icon"><span data-lucide="wrench"></span></span><div><p class="eyebrow">YOUR STAY, MADE SIMPLE</p><h2>Raise a service request</h2><p class="modal-description">Tell your property team what you need. They’ll follow up with you.</p></div></div>
       <form id="serviceRequestForm" class="lead-form">
-        <label>What do you need help with?<select name="category" required><option value="">Choose a category</option><option>Maintenance</option><option>Housekeeping</option><option>Food &amp; meals</option><option>Wi-Fi</option><option>Other</option></select></label>
+        <div class="request-select-grid">
+          <label>What do you need help with?<select name="category" required><option value="">Choose a category</option><option>Maintenance</option><option>Housekeeping</option><option>Food &amp; meals</option><option>Wi-Fi</option><option>Other</option></select></label>
+          <label>How urgent is it?<select name="priority"><option value="normal">Normal — when convenient</option><option value="high">High — affecting my stay</option><option value="low">Low — not urgent</option></select></label>
+        </div>
         <label>Short title<input name="subject" required maxlength="120" placeholder="Briefly describe the issue"></label>
         <label>Tell us a little more<textarea name="message" required maxlength="1000" placeholder="Describe the issue or request"></textarea></label>
-        <label>How urgent is it?<select name="priority"><option value="normal">Normal — when convenient</option><option value="high">High — affecting my stay</option><option value="low">Low — not urgent</option></select></label>
         <label class="request-access-option"><input name="accessPermission" type="checkbox" value="true"><span><strong>Staff may enter while I’m away</strong><small>Optional. You can leave this unticked and arrange a time with staff.</small></span></label>
-        <div class="form-actions"><button type="button" class="button button-secondary" id="cancelServiceRequest">Cancel</button><button class="button button-primary" type="submit">Send request <span data-lucide="arrow-right"></span></button></div>
+        <div class="form-actions"><button type="button" class="button button-secondary" id="cancelServiceRequest">Cancel</button><button class="button button-primary" type="submit">Send request</button></div>
       </form>
     </dialog>
     <dialog class="modal" id="createPropertyModal">
@@ -145,7 +166,13 @@
         <div class="form-actions"><button type="button" class="button button-secondary" id="cancelProperty">Cancel</button><button class="button button-primary" type="submit">Create private PG <span data-lucide="arrow-right"></span></button></div>
       </form>
     </dialog>
-    <dialog class="modal account-modal" id="accountDialog">
+    <dialog class="modal account-modal" id="helpDialog" aria-labelledby="helpDialogTitle">
+      <form method="dialog" class="modal-close-form"><button class="modal-close" aria-label="Close quick guide"><span data-lucide="close"></span></button></form>
+      <p class="eyebrow">STAYWISE QUICK GUIDE</p><h2 id="helpDialogTitle">What would you like to do?</h2>
+      <p class="modal-description">Open a workspace area for a short guide to the tools available there.</p>
+      <div class="help-guide-links" id="helpGuideLinks"></div>
+    </dialog>
+    <dialog class="modal account-modal" id="accountDialog" aria-labelledby="accountName">
       <form method="dialog" class="modal-close-form"><button class="modal-close" aria-label="Close dialog"><span data-lucide="close"></span></button></form>
       <p class="eyebrow">YOUR ACCOUNT</p><h2 id="accountName"></h2><p class="modal-description" id="accountEmail"></p>
       <p class="account-role" id="accountRole"></p>
@@ -189,8 +216,10 @@
       <form id="residentStayEditForm" class="lead-form">
         <label>Resident name<input name="name" required minlength="2" maxlength="100"></label>
         <label>Phone<input name="phone" type="tel" maxlength="30"></label>
-        <label>Room<input name="room" required maxlength="40"></label>
-        <label>Bed<input name="bed" required maxlength="40"></label>
+        <div class="resident-room-bed-row">
+          <label>Room<input name="room" required maxlength="40"></label>
+          <label>Bed<input name="bed" required maxlength="40"></label>
+        </div>
         <label>Rate plan<select name="planId" required></select></label>
         <label>Contracted amount<input name="contractedPrice" type="number" min="0" max="100000000" required></label>
         <label>Start date<input name="startDate" type="date" required></label>

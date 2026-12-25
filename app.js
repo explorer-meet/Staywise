@@ -8,6 +8,9 @@ const state = {
   overviewMarkup: "",
   baseOverviewMarkup: "",
   selectedPropertyId: null,
+  selectedRoomId: null,
+  selectedRoomPropertyId: null,
+  roomSharingFilter: "all",
   noticeBeingEdited: null,
   publicProperty: null,
   staff: [],
@@ -20,6 +23,7 @@ const state = {
 };
 
 const iconMap = { bed: "bed", wallet: "wallet", spark: "sparkles", door: "door", building: "building", users: "users", chart: "chart" };
+const residentServicePages = ["Food", "Laundry", "Visitors", "Emergency SOS"];
 const pageDescriptions = {
   "Properties": ["Your properties", "Manage PG details, rates, visibility and available capacity."],
   "Residents": ["Residents", "Current and previous resident stays from your property records."],
@@ -32,11 +36,18 @@ const pageDescriptions = {
   "Rates & notices": ["Property setup", "Set day-wise and monthly prices and publish resident notices."],
   "Find a PG": ["Find a place to feel at home", "Compare published PGs, meal options and prices."],
   "Staff workspace": ["Staff work queue", "See requests assigned to you and record work updates."],
-  "Resident app": ["Your resident workspace", "View stay details, notices, payment history and service requests."]
+  "Resident app": ["My Stay", "View your room, rent, notices and service requests in one place."],
+  "Room details": ["Room details", "Review your room, bed, included amenities and house rules."],
+  "Rent & payments": ["Rent & payments", "Review your rent due, eligible payment options and transaction history."],
+  "Maintenance": ["Maintenance", "Raise a service request and follow updates from your property team."],
+  "Food": ["Food", "Check whether meals are included in your stay and ask your property team about meal options."],
+  "Laundry": ["Laundry", "Check laundry availability and timings with your property team."],
+  "Visitors": ["Visitors", "Review visitor guidance and house rules for your property."],
+  "Emergency SOS": ["Emergency SOS", "Important emergency guidance for your stay."]
 };
 const workspacePages = {
   owner: ["Overview", "Properties", "Residents", "Bookings & leads", "Payments", "Operations", "Rates & notices", "Growth centre", "Analytics", "Find a PG", "Staff workspace"],
-  resident: ["Find a PG", "Resident app"],
+  resident: ["Find a PG", "Resident app", "Room details", "Rent & payments", "Maintenance", ...residentServicePages],
   staff: ["Staff workspace"],
   admin: ["Platform admin"]
 };
@@ -168,6 +179,43 @@ function renderPublicRoute() {
   else showHome();
 }
 
+function showSamplePreview() {
+  const authView = document.getElementById("authView");
+  const pages = {
+    Properties: ["Property", "Location", "Beds", "Occupancy", "Status"],
+    Residents: ["Resident", "Property", "Room", "Next payment", "Stay"],
+    "Bookings & leads": ["Prospect", "Interested in", "Move-in", "Source", "Status"],
+    Payments: ["Resident", "Property", "Type", "Date", "Amount", "Status"],
+    Operations: ["Request", "Property", "Category", "Priority", "Status"]
+  };
+  const rows = {
+    Properties: [["Cedar House", "Indiranagar · Bengaluru", "42", "34 / 42", "Published"], ["Maple Residency", "Baner · Pune", "28", "19 / 28", "Published"], ["The Fern", "HSR Layout · Bengaluru", "36", "22 / 36", "Draft"]],
+    Residents: [["Aarav Mehta", "Cedar House", "204 · Bed A", "₹9,500 · Due 5 Jan", "Active"], ["Diya Nair", "Maple Residency", "105 · Bed B", "₹8,000 · Paid", "Active"], ["Kabir Shah", "The Fern", "301 · Bed A", "₹10,000 · Due 8 Jan", "Active"]],
+    "Bookings & leads": [["Mira Kapoor", "Cedar House", "12 Jan 2027", "Website", "New enquiry"], ["Rohan Iyer", "Maple Residency", "18 Jan 2027", "Referral", "Visit scheduled"], ["Anaya Rao", "The Fern", "1 Feb 2027", "Website", "Follow-up"]],
+    Payments: [["Aarav Mehta", "Cedar House", "Rent", "5 Dec 2026", "₹9,500", "Paid"], ["Diya Nair", "Maple Residency", "Rent", "5 Dec 2026", "₹8,000", "Paid"], ["Kabir Shah", "The Fern", "Deposit", "8 Dec 2026", "₹10,000", "Pending"]],
+    Operations: [["Bathroom tap leak", "Cedar House · 204", "Maintenance", "High", "In progress"], ["Wi-Fi connection", "Maple Residency · 105", "Wi-Fi", "Normal", "Assigned"], ["Laundry pickup", "The Fern · 301", "Housekeeping", "Low", "Resolved"]]
+  };
+  const renderPage = page => {
+    authView.querySelectorAll(".sample-preview-title").forEach(title => { title.textContent = page; });
+    const propertyFilter = authView.querySelector(".sample-filter")?.value || "All properties";
+    const propertyColumn = page === "Properties" ? 0 : 1;
+    const filteredRows = propertyFilter === "All properties" ? rows[page] : rows[page].filter(row => row[propertyColumn].startsWith(propertyFilter));
+    authView.querySelector(".sample-preview-table").innerHTML = `<thead><tr>${pages[page].map(item => `<th scope="col">${escapeHtml(item)}</th>`).join("")}</tr></thead><tbody>${filteredRows.length ? filteredRows.map(row => `<tr>${row.map(item => `<td>${escapeHtml(item)}</td>`).join("")}</tr>`).join("") : `<tr><td colspan="${pages[page].length}">No sample entries for this property on this page.</td></tr>`}</tbody>`;
+    authView.querySelectorAll("[data-sample-page]").forEach(button => {
+      const active = button.dataset.samplePage === page;
+      button.classList.toggle("active", active);
+      button.setAttribute("aria-current", active ? "page" : "false");
+    });
+  };
+  authView.innerHTML = `<main class="sample-preview"><header class="sample-preview-header"><a class="brand" href="/" data-sample-home><span class="brand-name">staywise.</span></a><span class="sample-preview-badge">SAMPLE DATA · NOT SAVED</span><button class="button button-secondary" type="button" data-sample-home>Exit preview</button></header><section class="sample-preview-layout"><nav class="sample-preview-nav" aria-label="Sample pages">${Object.keys(pages).map(page => `<button type="button" data-sample-page="${escapeHtml(page)}">${escapeHtml(page)}</button>`).join("")}</nav><div class="sample-preview-content"><p class="eyebrow">DEMO WORKSPACE · FICTIONAL ENTRIES</p><h1 class="sample-preview-title"></h1><p>Explore the workspace with sample records. Nothing here is connected to your account.</p><div class="sample-preview-summary"><article><span>Properties</span><strong>3</strong></article><article><span>Active residents</span><strong>75</strong></article><article><span>Open requests</span><strong>2</strong></article></div><section class="setup-panel sample-preview-panel"><div class="setup-panel-heading"><h2>Sample records</h2><label>Property<select class="sample-filter" aria-label="Filter sample entries by property"><option>All properties</option><option>Cedar House</option><option>Maple Residency</option><option>The Fern</option></select></label></div><div class="lead-table-wrap" role="region" aria-label="Sample records" tabindex="0"><table class="lead-table sample-preview-table"></table></div></section><p class="sample-preview-notice">Preview only: records are fictional and are never saved to your account.</p></div></section></main>`;
+  authView.classList.remove("hidden");
+  document.getElementById("app").classList.add("hidden");
+  authView.querySelectorAll("[data-sample-page]").forEach(button => button.addEventListener("click", () => renderPage(button.dataset.samplePage)));
+  authView.querySelectorAll("[data-sample-home]").forEach(button => button.addEventListener("click", event => { event.preventDefault(); openHome(); }));
+  authView.querySelector(".sample-filter").addEventListener("change", () => renderPage(authView.querySelector(".sample-preview-title").textContent));
+  renderPage("Properties");
+}
+
 function showHome() {
   const authView = document.getElementById("authView");
   document.getElementById("app").classList.add("hidden");
@@ -177,7 +225,7 @@ function showHome() {
       <header class="home-header home-container">
         <a class="brand home-brand" href="#home" data-home-reset aria-label="Staywise home"><span class="brand-mark"><span></span><span></span><span></span><span></span></span><span class="brand-name">staywise<span class="brand-period">.</span></span></a>
         <nav class="home-nav" aria-label="Home navigation"><a href="#stays" data-scroll="stays">Explore stays</a><a href="#why-us" data-scroll="why-us">Why us</a><a href="#about" data-scroll="about">About</a><a href="#for-owners" data-scroll="for-owners">For owners</a><a href="#contact" data-scroll="contact">Contact</a></nav>
-        <div class="home-actions"><button type="button" class="home-signin" data-home-auth="login">Sign in</button><button type="button" class="home-button" data-home-auth="register">Get started <span>↗</span></button><details class="home-mobile-menu"><summary aria-label="Open navigation menu">${iconMarkup("menu", 22)}</summary><nav aria-label="Mobile home navigation"><a href="#stays" data-scroll="stays">Explore stays <span>↗</span></a><a href="#why-us" data-scroll="why-us">Why us <span>↗</span></a><a href="#about" data-scroll="about">About <span>↗</span></a><a href="#for-owners" data-scroll="for-owners">For owners <span>↗</span></a><a href="#contact" data-scroll="contact">Contact <span>↗</span></a><a href="#home-faq" data-scroll="home-faq">FAQs <span>↗</span></a><button type="button" data-home-auth="register">Get started <span>↗</span></button></nav></details></div>
+        <div class="home-actions"><button type="button" class="home-signin" data-home-auth="login">Sign in</button><button type="button" class="home-button" data-home-preview>Preview workspace</button><button type="button" class="home-button" data-home-auth="register">Get started <span>↗</span></button><details class="home-mobile-menu"><summary aria-label="Open navigation menu">${iconMarkup("menu", 22)}</summary><nav aria-label="Mobile home navigation"><a href="#stays" data-scroll="stays">Explore stays <span>↗</span></a><a href="#why-us" data-scroll="why-us">Why us <span>↗</span></a><a href="#about" data-scroll="about">About <span>↗</span></a><a href="#for-owners" data-scroll="for-owners">For owners <span>↗</span></a><a href="#contact" data-scroll="contact">Contact <span>↗</span></a><a href="#home-faq" data-scroll="home-faq">FAQs <span>↗</span></a><button type="button" data-home-preview>Preview workspace</button><button type="button" data-home-auth="register">Get started <span>↗</span></button></nav></details></div>
       </header>
       <div id="homeContent">
         <section class="home-hero home-container">
@@ -210,6 +258,7 @@ function showHome() {
   authView.querySelectorAll("[data-home-auth]").forEach(button => button.addEventListener("click", () => {
     openHomeAuth(button.dataset.homeAuth === "login" ? "login" : "register", button.dataset.homeAuth === "owner" ? "owner" : "resident");
   }));
+  authView.querySelectorAll("[data-home-preview]").forEach(button => button.addEventListener("click", showSamplePreview));
   authView.querySelectorAll("[data-scroll]").forEach(link => link.addEventListener("click", event => {
     event.preventDefault();
     const menu = link.closest(".home-mobile-menu");
@@ -471,7 +520,6 @@ function bindListingControls({
   pageParam,
   paginationSelector,
   countSelector,
-  emptySelector,
   filters = [],
   pageSize = 10
 }) {
@@ -479,7 +527,6 @@ function bindListingControls({
   const search = container.querySelector(searchSelector);
   const pagination = container.querySelector(paginationSelector);
   const count = container.querySelector(countSelector);
-  const empty = container.querySelector(emptySelector);
   if (!rows.length || !search || !pagination) return;
   const params = new URLSearchParams(window.location.search);
   search.value = params.get(searchParam) || "";
@@ -520,7 +567,6 @@ function bindListingControls({
     page = Math.min(page, pageCount);
     rows.forEach(row => row.hidden = !matching.slice((page - 1) * pageSize, page * pageSize).includes(row));
     if (count) count.textContent = `${matching.length} matching · ${rows.length} total`;
-    if (empty) empty.hidden = matching.length > 0;
     pagination.innerHTML = matching.length > pageSize
       ? `<span>Showing ${(page - 1) * pageSize + 1}–${Math.min(page * pageSize, matching.length)} of ${matching.length}</span><div><button class="button button-secondary" type="button" data-list-page="${page - 1}" ${page === 1 ? "disabled" : ""}>Previous</button><span>Page ${page} of ${pageCount}</span><button class="button button-secondary" type="button" data-list-page="${page + 1}" ${page === pageCount ? "disabled" : ""}>Next</button></div>`
       : matching.length ? `<span>Showing ${matching.length} of ${rows.length}</span>` : "";
@@ -658,8 +704,8 @@ function escapeHtml(value) {
   })[character]);
 }
 
-function phoneInputMarkup(label, required = false) {
-  return `<span class="phone-input"><span class="phone-prefix" aria-hidden="true">+91</span><input name="phone" class="phone-digits" type="tel" inputmode="numeric" autocomplete="tel-national" maxlength="10" pattern="[0-9]{10}" ${required ? "required" : ""} placeholder="Enter 10-digit number" title="Enter a 10-digit mobile number" aria-label="${label}" aria-description="Country code +91. Enter 10 digits."></span>`;
+function phoneInputMarkup(label, required = false, placeholder = "Enter 10-digit number") {
+  return `<span class="phone-input"><span class="phone-prefix" aria-hidden="true">+91</span><input name="phone" class="phone-digits" type="tel" inputmode="numeric" autocomplete="tel-national" maxlength="10" pattern="[0-9]{10}" ${required ? "required" : ""} placeholder="${escapeHtml(placeholder)}" title="Enter a 10-digit mobile number" aria-label="${label}" aria-description="Country code +91. Enter 10 digits."></span>`;
 }
 
 function formatPhoneValue(value) {
@@ -676,6 +722,63 @@ function iconMarkup(name, size = 17) {
   return window.lucideIconMarkup(name, size);
 }
 
+function dashboardIconForLabel(label) {
+  const text = label.toLowerCase();
+  if (/resident|tenant|staff|invitation|enquir|booking/.test(text)) return "users";
+  if (/property|listing|room|bed/.test(text)) return "building";
+  if (/payment|collection|expense|rent|deposit|pricing|stay/.test(text)) return "wallet";
+  if (/request|task|operation|notice|rule|activity/.test(text)) return "clipboard";
+  if (/analytic|performance|trend|source|growth|overview/.test(text)) return "chart";
+  if (/search|filter/.test(text)) return "search";
+  if (/account|setting|access/.test(text)) return "settings";
+  return "sparkles";
+}
+
+function decorateDashboardSections(root) {
+  root.querySelectorAll(".setup-panel-heading, .card-heading").forEach(heading => {
+    const title = heading.querySelector("h2");
+    const titleGroup = heading.querySelector(":scope > div");
+    if (!title || !titleGroup || titleGroup.querySelector(".section-heading-icon")) return;
+    const icon = document.createElement("span");
+    icon.className = "section-heading-icon";
+    icon.setAttribute("aria-hidden", "true");
+    icon.innerHTML = iconMarkup(dashboardIconForLabel(title.textContent), 17);
+    titleGroup.classList.add("section-heading-copy");
+    titleGroup.insertBefore(icon, title);
+  });
+  root.querySelectorAll(".ticket-metrics article").forEach(metric => {
+    if (metric.querySelector(".metric-icon")) return;
+    const label = metric.querySelector(":scope > span");
+    if (!label) return;
+    const icon = document.createElement("span");
+    icon.className = "metric-icon";
+    icon.setAttribute("aria-hidden", "true");
+    icon.innerHTML = iconMarkup(dashboardIconForLabel(label.textContent), 15);
+    metric.classList.add("metric-has-icon");
+    metric.insertBefore(icon, label);
+  });
+}
+
+function decoratePageTitle(root, page) {
+  const title = root.querySelector(".page-heading h1");
+  if (!title || title.parentElement.classList.contains("page-title-row")) return;
+  const iconNames = {
+    "Overview": "chart", "Properties": "building", "Residents": "users",
+    "Bookings & leads": "users", "Payments": "wallet", "Operations": "clipboard",
+    "Rates & notices": "settings", "Growth centre": "sparkles", "Analytics": "chart",
+    "Find a PG": "search", "Resident app": "heart", "Staff workspace": "users",
+    "Platform admin": "shield"
+  };
+  const icon = document.createElement("span");
+  icon.className = "page-title-icon";
+  icon.setAttribute("aria-hidden", "true");
+  icon.innerHTML = iconMarkup(iconNames[page] || "sparkles", 22);
+  const row = document.createElement("div");
+  row.className = "page-title-row";
+  title.parentNode.insertBefore(row, title);
+  row.append(icon, title);
+}
+
 function hydrateLucideIcons(root = document) {
   const placeholders = [];
   if (root.matches?.("[data-lucide]")) placeholders.push(root);
@@ -687,21 +790,131 @@ function hydrateLucideIcons(root = document) {
   });
 }
 
-function renderStats(stats) {
-  document.getElementById("statsGrid").innerHTML = stats.map(stat => `
-    <article class="stat-card">
-      <div class="stat-top"><span>${escapeHtml(stat.label)}</span><span class="stat-icon tone-${escapeHtml(stat.tone)}">${iconMarkup(iconMap[stat.icon] || "sparkles", 16)}</span></div>
-      <div class="stat-value-line"><strong class="stat-value">${escapeHtml(stat.value)}</strong><span class="stat-note">${escapeHtml(stat.change)}</span></div>
-    </article>
-  `).join("");
+function renderStats(dashboard) {
+  const summary = dashboard.summary;
+  const propertyCount = summary.totalProperties ?? dashboard.properties.length;
+  const totalBeds = summary.totalBeds ?? 0;
+  const occupiedBeds = summary.occupiedBeds ?? 0;
+  const availableBeds = summary.availableBeds ?? Math.max(0, totalBeds - occupiedBeds);
+  const occupancyPercent = totalBeds ? Math.min(100, Math.max(0, (occupiedBeds / totalBeds) * 100)) : 0;
+  const occupancyLabel = `${occupancyPercent.toFixed(1)}%`;
+  const monthLabel = dashboard.filters?.month
+    ? new Date(`${dashboard.filters.month}-01T00:00:00`).toLocaleDateString("en-IN", { month: "long", year: "numeric" })
+    : "this month";
+
+  document.getElementById("statsGrid").innerHTML = `
+    <button class="stat-card overview-property-stat" type="button" data-page="Properties" aria-label="View ${propertyCount} ${propertyCount === 1 ? "property" : "properties"}">
+      <span class="stat-top"><span>Your properties</span></span>
+      <span class="stat-value-line"><strong class="stat-value">${propertyCount}</strong></span>
+      <span class="overview-card-scene property-scene" aria-hidden="true">
+        <svg viewBox="0 0 400 250" preserveAspectRatio="xMidYMax meet">
+          <circle class="scene-sun" cx="342" cy="61" r="32"/>
+          <path class="scene-ground" d="M22 244H400"/>
+          <rect class="scene-building scene-building-left" x="146" y="83" width="97" height="161" rx="12"/>
+          <rect class="scene-building scene-building-right" x="292" y="113" width="108" height="131" rx="12"/>
+          <g class="scene-windows">
+            <rect x="163" y="101" width="15" height="17" rx="4"/><rect x="193" y="101" width="15" height="17" rx="4"/>
+            <rect x="163" y="132" width="15" height="17" rx="4"/><rect x="193" y="132" width="15" height="17" rx="4"/>
+            <rect x="163" y="163" width="15" height="17" rx="4"/><rect x="193" y="163" width="15" height="17" rx="4"/>
+            <rect x="310" y="132" width="15" height="17" rx="4"/><rect x="340" y="132" width="15" height="17" rx="4"/>
+            <rect x="310" y="163" width="15" height="17" rx="4"/><rect x="340" y="163" width="15" height="17" rx="4"/>
+            <rect x="310" y="194" width="15" height="17" rx="4"/><rect x="340" y="194" width="15" height="17" rx="4"/>
+          </g>
+          <path class="scene-house" d="M212 151 264 104 318 151v93H212z"/>
+          <path class="scene-roof" d="m202 151 62-57 65 57"/>
+          <rect class="scene-house-window" x="228" y="163" width="19" height="19" rx="4"/>
+          <rect class="scene-house-window" x="277" y="163" width="19" height="19" rx="4"/>
+          <path class="scene-door" d="M253 244v-28a12 12 0 0 1 24 0v28z"/>
+          <g class="scene-tree">
+            <circle cx="119" cy="205" r="17"/><path d="M119 221v23"/>
+            <circle cx="371" cy="213" r="14"/><path d="M371 226v18"/>
+          </g>
+        </svg>
+      </span>
+    </button>
+    <button class="stat-card bed-inventory-stat" type="button" data-page="Properties" aria-label="View properties: ${totalBeds} total beds, ${occupiedBeds} occupied, ${availableBeds} available">
+      <span class="stat-top"><span>Bed inventory</span></span>
+      <span class="overview-card-scene bed-scene" aria-hidden="true">
+        <svg viewBox="0 0 180 140" preserveAspectRatio="xMaxYMax meet">
+          <path class="bed-frame" d="M143 12v118M169 12v118M136 22h39M136 77h39M136 130h39"/>
+          <rect class="bed-mattress" x="48" y="27" width="109" height="27" rx="13"/>
+          <rect class="bed-pillow" x="50" y="31" width="22" height="17" rx="5"/>
+          <rect class="bed-mattress" x="48" y="82" width="109" height="27" rx="13"/>
+          <rect class="bed-pillow" x="50" y="86" width="22" height="17" rx="5"/>
+          <path class="bed-rail" d="M43 57h133M43 112h133"/>
+          <path class="bed-support" d="M56 57v20M131 57v20M56 112v18M131 112v18"/>
+        </svg>
+      </span>
+      <span class="bed-inventory-total"><strong>${totalBeds}</strong><span>total beds</span></span>
+      <span class="bed-inventory-breakdown"><span><i class="bed-status-dot occupied-dot"></i><strong>${occupiedBeds}</strong> occupied</span><span><i class="bed-status-dot available-dot"></i><strong>${availableBeds}</strong> available</span></span>
+      <span class="bed-inventory-bar" role="img" aria-label="${occupiedBeds} occupied and ${availableBeds} available out of ${totalBeds} beds">
+        <span class="bed-inventory-occupied" style="width:${occupancyPercent}%"></span>
+        <span class="bed-inventory-available" style="width:${100 - occupancyPercent}%"></span>
+      </span>
+    </button>
+    <button class="stat-card overview-occupancy-stat" type="button" data-page="Properties" aria-label="View properties, ${occupancyLabel} occupancy">
+      <span class="stat-top"><span>Occupancy</span></span>
+      <span class="overview-card-scene occupancy-scene" aria-hidden="true">
+        <svg viewBox="0 0 190 150" preserveAspectRatio="xMaxYMax meet">
+          <circle class="occupancy-sun" cx="157" cy="35" r="20"/>
+          <rect class="occupancy-building" x="83" y="52" width="91" height="98" rx="10"/>
+          <path class="occupancy-roof" d="M77 56h103"/>
+          <g class="occupancy-windows">
+            <rect x="96" y="68" width="14" height="16" rx="3"/><rect x="122" y="68" width="14" height="16" rx="3"/><rect x="148" y="68" width="14" height="16" rx="3"/>
+            <rect x="96" y="94" width="14" height="16" rx="3"/><rect x="122" y="94" width="14" height="16" rx="3"/><rect x="148" y="94" width="14" height="16" rx="3"/>
+            <rect x="96" y="120" width="14" height="16" rx="3"/><rect x="148" y="120" width="14" height="16" rx="3"/>
+          </g>
+          <path class="occupancy-door" d="M122 150v-20a9 9 0 0 1 18 0v20"/>
+          <circle class="occupancy-tree" cx="55" cy="124" r="15"/><path class="occupancy-tree-trunk" d="M55 139v11"/>
+          <path class="occupancy-ground" d="M29 149h151"/>
+        </svg>
+      </span>
+      <span class="occupancy-stat-body">
+        <span class="occupancy-ring" style="--occupancy:${occupancyPercent}%" role="img" aria-label="${occupancyLabel} occupancy">
+          <span>${occupancyLabel}</span>
+        </span>
+        <span class="occupancy-stat-copy"><strong>${occupiedBeds} occupied</strong><small>${totalBeds} beds total</small></span>
+      </span>
+    </button>
+    <button class="stat-card overview-collections-stat" type="button" data-page="Payments" aria-label="View payments, rent collected ${escapeHtml(money(summary.rentCollected ?? dashboard.collectionTotal ?? 0))}">
+      <span class="stat-top"><span>Rent collected</span></span>
+      <span class="overview-card-scene rent-scene" aria-hidden="true">
+        <svg viewBox="0 0 190 150" preserveAspectRatio="xMaxYMax meet">
+          <circle class="rent-coin" cx="143" cy="41" r="23"/><text class="rent-symbol" x="143" y="49">₹</text>
+          <circle class="rent-coin rent-coin-small" cx="104" cy="55" r="14"/><text class="rent-symbol rent-symbol-small" x="104" y="60">₹</text>
+          <circle class="rent-coin" cx="73" cy="128" r="18"/><text class="rent-symbol" x="73" y="134">₹</text>
+          <rect class="rent-wallet-back" x="68" y="70" width="102" height="59" rx="12" transform="rotate(-8 68 70)"/>
+          <rect class="rent-wallet" x="93" y="96" width="83" height="45" rx="11"/>
+          <path class="rent-wallet-flap" d="M93 107h73a10 10 0 0 1 10 10v6h-18a11 11 0 0 1 0-22h18"/>
+          <circle class="rent-wallet-dot" cx="158" cy="117" r="4"/>
+        </svg>
+      </span>
+      <span class="stat-value-line"><strong class="stat-value">${escapeHtml(money(summary.rentCollected ?? dashboard.collectionTotal ?? 0))}</strong></span>
+      <span class="stat-note">Recorded in ${escapeHtml(monthLabel)}</span>
+    </button>`;
 }
 
 function renderChart(values, labels, elementId = "collectionChart") {
   const chart = document.getElementById(elementId);
   if (!values.length || !values.some(value => value > 0)) {
-    chart.innerHTML = `<p class="empty-inline">No recorded data is available for this period.</p>`;
+    const emptyStates = {
+      collectionChart: ["No collections yet", "Rent payments recorded in this period will appear here."],
+      dashboardRentChart: ["No rent collected", "Recorded rent payments will appear here once available."],
+      dashboardExpenseChart: ["No expenses recorded", "Expenses recorded in this period will appear here."],
+      analyticsCollectionChart: ["No collections yet", "Rent payments recorded in this period will appear here."],
+      analyticsExpenseChart: ["No expenses recorded", "Expenses recorded in this period will appear here."],
+      analyticsOutstandingChart: ["No outstanding rent", "Unpaid rent for the selected properties will appear here."]
+    };
+    const [title, description] = emptyStates[elementId] || ["No chart data yet", "Records for this selection will appear here once available."];
+    chart.classList.add("chart-empty");
+    chart.setAttribute("role", "status");
+    chart.setAttribute("aria-label", `${title}. ${description}`);
+    chart.innerHTML = `<div class="chart-empty-state"><span class="chart-empty-icon" aria-hidden="true">${iconMarkup("chart", 20)}</span><span class="chart-empty-copy"><strong>${escapeHtml(title)}</strong><small>${escapeHtml(description)}</small></span></div>`;
     return;
   }
+  chart.classList.remove("chart-empty");
+  chart.setAttribute("role", "img");
+  chart.setAttribute("aria-label", "Monthly collections trend chart");
   const width = 620;
   const height = 145;
   const left = 31;
@@ -735,21 +948,46 @@ function renderChart(values, labels, elementId = "collectionChart") {
 }
 
 function renderTasks(tasks) {
-  document.getElementById("taskList").innerHTML = tasks.length ? tasks.map((task, index) => `
-    <div class="task-item">
-      <div class="task-copy"><span class="task-title">${escapeHtml(task.title)}</span><span class="task-detail">${escapeHtml(task.detail)} · ${escapeHtml(task.due)}</span></div>
-      <span class="task-tag tone-${escapeHtml(task.tone)}">${escapeHtml(task.tag)}</span>
-      <button class="task-open" type="button" data-page="${escapeHtml(task.page)}">Open</button>
+  const taskIcons = { lavender: "door", peach: "users", mint: "wrench" };
+  document.getElementById("taskList").innerHTML = tasks.length ? tasks.map(task => `
+    <div class="task-item" data-task-tone="${escapeHtml(task.tone)}">
+      <span class="task-kind-icon">${iconMarkup(taskIcons[task.tone] || "clipboard", 15)}</span>
+      <div class="task-copy"><span class="task-title">${escapeHtml(task.title)}</span><span class="task-detail">${escapeHtml(task.detail)}</span><span class="task-due">${iconMarkup("clock", 13)} Added ${escapeHtml(task.due)}</span></div>
+      <span class="task-tag">${escapeHtml(task.tag)}</span>
+      <button class="task-open" type="button" data-page="${escapeHtml(task.page)}">Open ${iconMarkup("arrow-right", 14)}</button>
     </div>`).join("") : `<p class="empty-inline">No tasks yet. Resident requests will show up here.</p>`;
 }
 
 function renderProperties(properties) {
+  const totalBeds = properties.reduce((total, property) => total + property.capacity, 0);
+  const occupiedBeds = properties.reduce((total, property) => total + property.occupied, 0);
+  const availableBeds = properties.reduce((total, property) => total + Math.max(0, property.capacity - property.occupied), 0);
+  const occupancy = totalBeds ? Math.min(100, Math.max(0, Math.round((occupiedBeds / totalBeds) * 100))) : 0;
+  const summary = document.getElementById("propertyInventorySummary");
+  summary.innerHTML = properties.length ? `
+    <div class="portfolio-summary-top"><span>Portfolio bed status</span><strong>${availableBeds} available</strong></div>
+    <div class="portfolio-summary-bar" role="img" aria-label="${occupiedBeds} occupied and ${availableBeds} available across ${totalBeds} beds">
+      <span class="portfolio-summary-occupied" style="width:${occupancy}%"></span>
+      <span class="portfolio-summary-available" style="width:${100 - occupancy}%"></span>
+    </div>
+    <div class="portfolio-summary-legend"><span><i class="occupied-status-dot"></i>${occupiedBeds} occupied</span><span><i class="available-status-dot"></i>${availableBeds} available</span><span>${totalBeds} total beds</span></div>
+  ` : `<div class="portfolio-summary-empty">Your bed status will appear here once you add a property.</div>`;
   document.getElementById("propertyList").innerHTML = properties.length ? properties.map(property => {
-    const percentage = property.capacity ? Math.round((property.occupied / property.capacity) * 100) : 0;
+    const available = Math.max(0, property.capacity - property.occupied);
+    const percentage = property.capacity ? Math.min(100, Math.round((property.occupied / property.capacity) * 100)) : 0;
     return `<div class="property-row">
-      <span class="property-photo"><span class="house-icon">${iconMarkup("building", 19)}</span></span>
-      <span class="property-meta"><strong>${escapeHtml(property.name)}</strong><small>${escapeHtml(property.location)}</small></span>
-      <span class="occupancy-copy"><strong>${percentage}% occupied</strong><small>${property.occupied} / ${property.capacity} beds</small><span class="mini-progress"><span style="width:${percentage}%"></span></span></span>
+      <span class="property-row-identity">
+        <span class="property-photo"><span class="house-icon">${iconMarkup("building", 19)}</span></span>
+        <span class="property-meta"><strong>${escapeHtml(property.name)}</strong><small>${escapeHtml(property.location)}</small></span>
+      </span>
+      <span class="property-bed-status">
+        <span class="property-bed-counts">
+          <span class="property-bed-count occupied-count"><span class="property-bed-icon">${iconMarkup("bed", 16)}</span><strong>${property.occupied}</strong><small>Beds occupied</small></span>
+          <span class="property-bed-count available-count"><span class="property-bed-icon">${iconMarkup("door", 16)}</span><strong>${available}</strong><small>Beds available</small></span>
+        </span>
+        <span class="property-status-track" role="img" aria-label="${property.occupied} occupied and ${available} available out of ${property.capacity} beds"><span class="property-status-occupied" style="width:${percentage}%"></span><span class="property-status-available" style="width:${100 - percentage}%"></span></span>
+        <span class="property-bed-caption"><span>${property.capacity} beds</span><strong>${percentage}% occupied</strong></span>
+      </span>
     </div>`;
   }).join("") : `<p class="empty-inline">Add your first PG to start building your portfolio.</p>`;
 }
@@ -759,7 +997,7 @@ function renderActivity(activity) {
     <div class="activity-item">
       <span class="activity-avatar tone-${escapeHtml(item.color)}">${escapeHtml(item.initials)}</span>
       <span class="activity-copy"><strong>${escapeHtml(item.name)}</strong> ${escapeHtml(item.action)}<small>${escapeHtml(item.detail)} · ${escapeHtml(item.time)}</small></span>
-      <span class="activity-result">${escapeHtml(item.amount)}</span>
+      <span class="activity-result activity-result-${escapeHtml(statusClass(item.amount))} activity-result-tone-${escapeHtml(item.color)}">${escapeHtml(item.amount)}</span>
     </div>`).join("") : `<p class="empty-inline">Your property activity will appear here.</p>`;
 }
 
@@ -772,12 +1010,14 @@ function renderLeads(leads) {
   document.getElementById("leadCount").textContent = leads.length;
   rows.innerHTML = leads.length ? leads.slice(0, 5).map(lead => {
     const initials = lead.name.split(/\s+/).slice(0, 2).map(part => part[0]).join("").toUpperCase();
+    const leadStatus = statusClass(lead.status);
+    const leadSource = statusClass(lead.source);
     const nextStatus = lead.status === "New enquiry" ? "Follow-up" : lead.status === "Follow-up" ? "Visit scheduled" : "Booking";
-    return `<tr>
-      <td><span class="lead-person"><span class="lead-initials">${escapeHtml(initials)}</span><span><strong>${escapeHtml(lead.name)}</strong><small>${escapeHtml(lead.phone)}</small></span></span></td>
-      <td>${escapeHtml(lead.property)}</td><td><span class="source-pill">${escapeHtml(lead.source)}</span></td><td>${escapeHtml(lead.rateId ? rateLabel({ period: lead.rateId.startsWith("day-") ? "day" : "month", foodIncluded: lead.rateId.includes("with-food") }) : "—")}</td><td>${escapeHtml(validDateForDisplay(lead.moveIn))}</td>
-      <td><span class="status-pill ${escapeHtml(statusClass(lead.status))}">${escapeHtml(lead.status)}</span></td>
-      <td><button class="lead-action" data-lead-id="${escapeHtml(lead.id)}" data-next-status="${escapeHtml(nextStatus)}">${lead.status === "Booking" ? "View" : `Next step ${iconMarkup("arrow-right", 13)}`}</button></td>
+    return `<tr class="lead-row status-${escapeHtml(leadStatus)}">
+      <td><span class="lead-person"><span class="lead-initials status-${escapeHtml(leadStatus)}">${escapeHtml(initials)}</span><span><strong>${escapeHtml(lead.name)}</strong><small>${escapeHtml(lead.phone)}</small></span></span></td>
+      <td><span class="lead-property-label">${escapeHtml(lead.property)}</span></td><td><span class="source-pill source-${escapeHtml(leadSource)}">${escapeHtml(lead.source)}</span></td><td><span class="lead-stay-option">${escapeHtml(lead.rateId ? rateLabel({ id: lead.rateId }) : "—")}</span></td><td>${escapeHtml(validDateForDisplay(lead.moveIn))}</td>
+      <td><span class="status-pill ${escapeHtml(leadStatus)}">${escapeHtml(lead.status)}</span></td>
+      <td><button class="lead-action status-action-${escapeHtml(leadStatus)}" data-lead-id="${escapeHtml(lead.id)}" data-next-status="${escapeHtml(nextStatus)}">${lead.status === "Booking" ? "View" : `Next step ${iconMarkup("arrow-right", 13)}`}</button></td>
     </tr>`;
   }).join("") : `<tr><td colspan="7" class="empty-inline">No enquiries recorded yet.</td></tr>`;
 }
@@ -786,17 +1026,28 @@ async function renderLeadsInbox(moduleContent) {
   const [leads, stayRequests] = await Promise.all([api("/api/leads"), api("/api/stay-requests")]);
   state.leads = leads;
   const stayRequestIds = new Set(stayRequests.map(item => item.id));
+  const followUpCount = leads.filter(lead => !["Booking", "Lost"].includes(lead.status)).length;
+  const bookingCount = leads.filter(lead => lead.status === "Booking").length;
+  const pendingReviewCount = stayRequests.filter(item => item.approvalStatus === "pending").length;
+  const pipelineStatuses = ["New enquiry", "Follow-up", "Visit scheduled", "Booking", "Lost"];
   moduleContent.innerHTML = `
     <section class="setup-panel inbox-panel">
       <div class="setup-panel-heading"><div><h2>Enquiries &amp; stay requests</h2><p>Review move-in requests, selected rates and food preferences, then update the follow-up stage.</p></div><span class="setup-icon">${iconMarkup("arrow-up-right", 16)}</span></div>
-      ${leads.length ? `<div class="listing-toolbar"><label>Search enquiries<input id="leadSearch" type="search" placeholder="Name, phone, property or source"></label><label>Property<select id="leadPropertyFilter"><option value="all">All properties</option>${state.properties.map(property => `<option value="${escapeHtml(property.id)}">${escapeHtml(property.name)}</option>`).join("")}</select></label><label>Pipeline status<select id="leadPipelineFilter"><option value="all">All statuses</option>${[...new Set(leads.map(lead => lead.status))].sort().map(status => `<option value="${escapeHtml(status)}">${escapeHtml(status)}</option>`).join("")}</select></label><span id="leadResultCount"></span></div><div class="lead-table-wrap" role="region" aria-label="Enquiry records" tabindex="0"><table class="lead-table inbox-table"><thead><tr><th>PROSPECT</th><th>PROPERTY</th><th>REQUESTED OPTION</th><th>MOVE-IN</th><th>STAY REQUEST</th><th>OWNER REVIEW</th><th>PIPELINE</th></tr></thead><tbody>${leads.map(lead => {
+      <div class="lead-inbox-summary" aria-label="Enquiry summary">
+        <article><span>Total enquiries</span><strong>${leads.length}</strong></article>
+        <article><span>Need follow-up</span><strong>${followUpCount}</strong></article>
+        <article><span>Bookings</span><strong>${bookingCount}</strong></article>
+        <article><span>Awaiting review</span><strong>${pendingReviewCount}</strong></article>
+      </div>
+      ${leads.length ? `<div class="listing-toolbar"><label>Search enquiries<input id="leadSearch" type="search" placeholder="Name, phone, property or source"></label><label>Property<select id="leadPropertyFilter"><option value="all">All properties</option>${state.properties.map(property => `<option value="${escapeHtml(property.id)}">${escapeHtml(property.name)}</option>`).join("")}</select></label><label>Pipeline status<select id="leadPipelineFilter"><option value="all">All statuses</option>${pipelineStatuses.map(status => `<option value="${escapeHtml(status)}">${escapeHtml(status)}</option>`).join("")}</select></label><span id="leadResultCount" aria-live="polite"></span></div><div class="lead-table-wrap" role="region" aria-label="Enquiry records" tabindex="0"><table class="lead-table inbox-table"><thead><tr><th>PROSPECT</th><th>PROPERTY</th><th>REQUESTED OPTION</th><th>MOVE-IN</th><th>STAY REQUEST</th><th>OWNER REVIEW</th><th>PIPELINE</th></tr></thead><tbody>${leads.map(lead => {
         const stay = stayRequests.find(item => item.id === lead.id);
-        const option = stay ? `${stay.rateLabel} · ${stay.foodIncluded ? "With food" : "Without food"} · ${stay.stayLength} ${stay.billingPeriod === "day" ? "day(s)" : "month(s)"} · ${money(stay.pricePerPeriod)} / ${stay.billingPeriod} · est. ${money(stay.estimatedTotal)}` : lead.rateId ? rateLabel({ period: lead.rateId.startsWith("day-") ? "day" : "month", foodIncluded: lead.rateId.includes("with-food") }) : "Not specified";
+        const option = stay ? `${rateLabel({ id: stay.rateId })} · ${stay.stayLength} ${stay.billingPeriod === "day" ? "day(s)" : "month(s)"} · ${money(stay.pricePerPeriod)} / ${stay.billingPeriod} · est. ${money(stay.estimatedTotal)}` : lead.rateId ? rateLabel({ id: lead.rateId }) : "Not specified";
         const moveIn = validDateForDisplay(lead.moveIn);
         const review = !stay ? "—" : stay.approvalStatus === "pending" ? `<div class="stay-review-controls"><input aria-label="Room" data-review-room="${escapeHtml(stay.id)}" maxlength="40" placeholder="Room"><input aria-label="Bed" data-review-bed="${escapeHtml(stay.id)}" maxlength="40" placeholder="Bed"><button class="button button-primary" type="button" data-stay-decision="approve" data-stay-id="${escapeHtml(stay.id)}">Approve</button><button class="button button-secondary" type="button" data-stay-decision="reject" data-stay-id="${escapeHtml(stay.id)}">Decline</button></div>` : `<span class="status-pill ${stay.approvalStatus === "approved" ? "booking" : "lost"}">${escapeHtml(stay.approvalStatus)}${stay.assignedRoom ? ` · ${escapeHtml(stay.assignedRoom)} ${escapeHtml(stay.assignedBed || "")}` : ""}</span>${stay.ownerNote ? `<small class="deposit-note">${escapeHtml(stay.ownerNote)}</small>` : ""}`;
-        return `<tr data-listing-search="${escapeHtml(`${lead.name} ${lead.phone} ${lead.property} ${lead.source} ${option}`)}" data-lead-property="${escapeHtml(lead.propertyId)}" data-lead-status="${escapeHtml(lead.status)}"><td><span class="lead-person"><span class="lead-initials">${escapeHtml(lead.name.split(/\s+/).slice(0, 2).map(part => part[0]).join("").toUpperCase())}</span><span><strong>${escapeHtml(lead.name)}</strong><small>${escapeHtml(lead.phone)}</small></span></span></td><td>${escapeHtml(lead.property)}</td><td>${escapeHtml(option)}${stay ? `<small class="deposit-note">Deposit ${money(stay.deposit)}${stay.email ? ` · ${escapeHtml(stay.email)}` : ""}</small>` : ""}</td><td>${escapeHtml(moveIn)}</td><td>${stay ? `<span class="status-pill booking">Stay request</span>` : `<span class="source-pill">${escapeHtml(lead.source)}</span>`}</td><td>${review}</td><td><select class="lead-status-select" data-lead-id="${escapeHtml(lead.id)}" data-stay-request="${stayRequestIds.has(lead.id)}">${["New enquiry", "Follow-up", "Visit scheduled", "Booking", "Lost"].map(status => `<option ${status === lead.status ? "selected" : ""}>${status}</option>`).join("")}</select></td></tr>`;
+        const stayRequestClass = stay ? stay.approvalStatus === "pending" ? "follow-up" : stay.approvalStatus === "approved" ? "booking" : "lost" : "";
+        return `<tr data-listing-search="${escapeHtml(`${lead.name} ${lead.phone} ${lead.property} ${lead.source} ${option}`)}" data-lead-property="${escapeHtml(lead.propertyId)}" data-lead-status="${escapeHtml(lead.status)}"><td><span class="lead-person"><span class="lead-initials">${escapeHtml(lead.name.split(/\s+/).slice(0, 2).map(part => part[0]).join("").toUpperCase())}</span><span><strong>${escapeHtml(lead.name)}</strong><small>${escapeHtml(lead.phone)}</small></span></span></td><td>${escapeHtml(lead.property)}</td><td>${escapeHtml(option)}${stay ? `<small class="deposit-note">Deposit ${money(stay.deposit)}${stay.email ? ` · ${escapeHtml(stay.email)}` : ""}</small>` : ""}</td><td>${escapeHtml(moveIn)}</td><td>${stay ? `<span class="status-pill ${stayRequestClass}">Stay request</span>` : `<span class="source-pill">${escapeHtml(lead.source)}</span>`}</td><td>${review}</td><td><select class="lead-status-select lead-status-${escapeHtml(statusClass(lead.status))}" data-lead-id="${escapeHtml(lead.id)}" data-stay-request="${stayRequestIds.has(lead.id)}" aria-label="Pipeline status for ${escapeHtml(lead.name)}">${pipelineStatuses.map(status => `<option ${status === lead.status ? "selected" : ""}>${status}</option>`).join("")}</select></td></tr>`;
       }).join("")}</tbody></table></div>` : `<div class="empty-state">No enquiries yet. Your public PG page enquiries will appear here.</div>`}
-      ${leads.length ? `<div id="leadSearchEmpty" class="empty-state" hidden>No enquiries match these filters.</div><nav id="leadPagination" class="finance-pagination" aria-label="Enquiry pages"></nav>` : ""}
+      ${leads.length ? `<nav id="leadPagination" class="finance-pagination" aria-label="Enquiry pages"></nav>` : ""}
     </section>`;
   const listing = leads.length ? bindListingControls({
     container: moduleContent,
@@ -806,7 +1057,6 @@ async function renderLeadsInbox(moduleContent) {
     pageParam: "leadPage",
     paginationSelector: "#leadPagination",
     countSelector: "#leadResultCount",
-    emptySelector: "#leadSearchEmpty",
     pageSize: 10,
     filters: [
       { selector: "#leadPropertyFilter", param: "leadProperty", datasetKey: "leadProperty", defaultValue: "all" },
@@ -821,6 +1071,7 @@ async function renderLeadsInbox(moduleContent) {
       const lead = state.leads.find(item => item.id === select.dataset.leadId);
       if (lead) lead.status = updated.status;
       select.closest("tr").dataset.leadStatus = updated.status;
+      select.className = `lead-status-select lead-status-${statusClass(updated.status)}`;
       listing?.refresh();
       showToast("Enquiry status updated.");
     } catch (error) {
@@ -865,8 +1116,10 @@ function validDateForDisplay(value) {
 
 function renderDashboard() {
   const dashboard = state.dashboard;
-  renderStats(dashboard.stats);
-  renderChart(dashboard.collection, dashboard.collectionLabels);
+  renderStats(dashboard);
+  const collectionPeriod = Number(document.getElementById("collectionPeriod")?.value || 6);
+  const collectionStart = Math.max(0, dashboard.collection.length - collectionPeriod);
+  renderChart(dashboard.collection.slice(collectionStart), dashboard.collectionLabels.slice(collectionStart));
   renderTasks(dashboard.tasks);
   renderProperties(dashboard.properties);
   renderActivity(dashboard.activity);
@@ -936,7 +1189,7 @@ function renderDashboardInsights(dashboard) {
     <section class="setup-panel"><div class="setup-panel-heading"><div><h2>Recent transactions</h2><p>Payment history within the selected date range.</p></div></div>
       ${dashboard.analytics.recentTransactions.length ? dashboard.analytics.recentTransactions.map(payment => `<div class="analytics-row"><span><strong>${escapeHtml(payment.resident)} · ${escapeHtml(payment.label)}</strong><small>${escapeHtml(payment.property)} · Room ${escapeHtml(payment.room)} · ${escapeHtml(validDateForDisplay(payment.date))}</small></span><span class="dashboard-property-values"><strong>${money(payment.amount)}</strong><small>${escapeHtml(payment.status)} · ${escapeHtml(payment.type)}</small></span></div>`).join("") : `<div class="empty-state">No transactions recorded in this date range.</div>`}
     </section>`);
-  content.appendChild(insights);
+  content.insertBefore(insights, content.querySelector("#leadPreview"));
   renderChart(monthly.map(period => period.rent), monthly.map(period => period.label), "dashboardRentChart");
   renderChart(monthly.map(period => period.expenses), monthly.map(period => period.label), "dashboardExpenseChart");
   const reload = async () => {
@@ -981,8 +1234,12 @@ function money(amount) {
 }
 
 function rateLabel(rate) {
-  const period = rate.period === "day" ? "Day-wise" : "Monthly";
-  return `${period} · ${rate.foodIncluded ? "With food" : "Without food"}`;
+  const id = String(rate.id || "");
+  const baseId = id.replace(/^\d+-/, "");
+  const period = rate.period ? (rate.period === "day" ? "Daily" : "Monthly") : (baseId.startsWith("day-") ? "Daily" : "Monthly");
+  const foodIncluded = rate.foodIncluded === undefined ? baseId.endsWith("with-food") : rate.foodIncluded;
+  const sharingType = Number(rate.sharingType || id.match(/^(\d+)-/)?.[1] || 1);
+  return `${period} · ${foodIncluded ? "Meals included" : "Meals not included"} · ${sharingType} sharing`;
 }
 
 async function renderRatesAndNotices(moduleContent) {
@@ -1056,17 +1313,49 @@ async function renderRatesAndNotices(moduleContent) {
     profileForm.elements.amenities.value = property.amenities.join("\n");
     profileForm.elements.houseRules.value = property.houseRules.join("\n");
     profileForm.elements.published.checked = property.published;
-    moduleContent.querySelector("#ratesForm").innerHTML = pricing.rates.map(rate => `
-      <fieldset class="rate-option" data-rate-id="${escapeHtml(rate.id)}">
-        <div class="rate-option-head"><div><strong>${rate.period === "day" ? "Day-wise" : "Monthly"} stay</strong><small>${rate.foodIncluded ? "With food included" : "Without food"}</small></div><label class="rate-toggle"><input name="enabled" type="checkbox" ${rate.enabled ? "checked" : ""}><span>Available</span></label></div>
-        <div class="rate-fields">
-          <label>Price per ${rate.period === "day" ? "day" : "month"}<span class="currency-input"><b>₹</b><input name="price" type="number" min="0" max="1000000" step="1" ${rate.enabled ? "required" : ""} value="${rate.price || ""}" placeholder="Not set"></span></label>
-          <label>Security deposit<span class="currency-input"><b>₹</b><input name="deposit" type="number" min="0" max="500000" step="1" required value="${rate.deposit}"></span></label>
-          <label>Minimum ${rate.period === "day" ? "days" : "months"}<input name="minimumStay" type="number" min="1" max="365" required value="${rate.minimumStay}"></label>
-          ${rate.foodIncluded ? `<label class="food-details">Meals included<input name="foodDetails" maxlength="200" ${rate.enabled ? "required" : ""} value="${escapeHtml(rate.foodDetails)}"></label>` : ""}
-        </div>
-        <p class="rate-footnote">${rate.period === "day" ? "Daily price is charged for each occupied day." : "Monthly price renews on the resident’s agreed billing date."} Deposit is shown separately.</p>
-      </fieldset>`).join("") + `<div class="rates-save-row"><span>At least one stay option must remain available.</span><button class="button button-primary" type="submit">Save all prices</button></div>`;
+    moduleContent.querySelector("#ratesForm").innerHTML = `
+      <div class="stay-pricing-cards">${["day", "month"].map(period => {
+        const periodRates = pricing.rates.filter(rate => rate.period === period);
+        const included = periodRates.filter(rate => rate.foodIncluded);
+        const excluded = periodRates.filter(rate => !rate.foodIncluded);
+        return `<section class="stay-pricing-card" aria-labelledby="${period}PricingTitle">
+          <header class="stay-pricing-card-heading"><div><p>${period === "day" ? "PER DAY" : "PER MONTH"}</p><h3 id="${period}PricingTitle">${period === "day" ? "Daily Stay" : "Monthly Stay"}</h3></div><span class="pricing-period-icon">${iconMarkup("wallet", 17)}</span></header>
+          <label class="meal-pricing-toggle">
+            <span class="meal-pricing-title">Meals</span>
+            <input type="checkbox" data-meal-toggle="${period}" aria-label="${period === "day" ? "Daily" : "Monthly"} stay meals included">
+            <span class="meal-pricing-switch" aria-hidden="true"></span>
+          </label>
+          <div class="sharing-price-list">
+            ${[...excluded, ...included].sort((a, b) => a.sharingType - b.sharingType).map(rate => `
+              <div class="sharing-price-row" data-rate-id="${escapeHtml(rate.id)}" data-sharing-type="${rate.sharingType}" data-period="${rate.period}" data-food-included="${rate.foodIncluded}" hidden>
+                <div class="sharing-price-row-heading"><strong>${rate.sharingType} Sharing</strong><label class="rate-toggle"><input name="enabled" type="checkbox" ${rate.enabled ? "checked" : ""}><span>Available</span></label></div>
+                <label class="sharing-price-input">Price<span class="currency-input sharing-price-currency"><b>₹</b><input name="price" type="number" min="0" max="1000000" step="1" value="${rate.price || ""}" placeholder="0"><small>/ ${period === "day" ? "day" : "month"}</small></span></label>
+                <details class="sharing-price-more"><summary>Deposit, minimum stay &amp; meal details</summary><div class="sharing-price-extra">
+                  <label>Security deposit (₹)<input name="deposit" type="number" min="0" max="500000" step="1" required value="${rate.deposit}"></label>
+                  <label>Minimum ${period === "day" ? "days" : "months"}<input name="minimumStay" type="number" min="1" max="365" required value="${rate.minimumStay}"></label>
+                  ${rate.foodIncluded ? `<label class="food-details">Meal details<input name="foodDetails" maxlength="200" value="${escapeHtml(rate.foodDetails)}" placeholder="e.g. Breakfast and dinner"></label>` : ""}
+                </div></details>
+              </div>`).join("")}
+          </div>
+        </section>`;
+      }).join("")}</div>
+      <div class="rates-save-row"><span>Prices are saved separately for each sharing and meal option.</span><button class="button button-primary" type="submit">Save pricing</button></div>`;
+    moduleContent.querySelectorAll("[data-meal-toggle]").forEach(toggle => {
+      const period = toggle.dataset.mealToggle;
+      const applyMealView = () => {
+        const stayLabel = period === "day" ? "Daily" : "Monthly";
+        const mealState = toggle.checked ? "included" : "not included";
+        toggle.setAttribute("aria-label", `${stayLabel} stay meals ${mealState}`);
+        toggle.title = `Meals ${mealState}`;
+        moduleContent.querySelectorAll(`.sharing-price-row[data-period="${period}"]`).forEach(row => {
+          const visible = (row.dataset.foodIncluded === "true") === toggle.checked;
+          row.hidden = !visible;
+          row.querySelectorAll("input, select, textarea").forEach(control => { control.disabled = !visible; });
+        });
+      };
+      toggle.addEventListener("change", applyMealView);
+      applyMealView();
+    });
     renderOwnerNotices(notices);
     profileForm.addEventListener("submit", async event => {
       event.preventDefault();
@@ -1099,23 +1388,22 @@ async function renderRatesAndNotices(moduleContent) {
       const form = event.currentTarget;
       const releaseSubmit = beginFormSubmit(form);
       if (!releaseSubmit) return;
-      const rates = Array.from(event.currentTarget.querySelectorAll("[data-rate-id]")).map(fieldset => {
-        const period = fieldset.dataset.rateId.startsWith("day-") ? "day" : "month";
-        const foodIncluded = fieldset.dataset.rateId.includes("with-food");
+      const rates = Array.from(event.currentTarget.querySelectorAll("[data-rate-id]")).map(row => {
         return {
-          id: fieldset.dataset.rateId,
-          period,
-          foodIncluded,
-          enabled: fieldset.elements.enabled.checked,
-          price: Number(fieldset.elements.price.value),
-          deposit: Number(fieldset.elements.deposit.value),
-          minimumStay: Number(fieldset.elements.minimumStay.value),
-          foodDetails: fieldset.elements.foodDetails?.value || ""
+          id: row.dataset.rateId,
+          sharingType: Number(row.dataset.sharingType),
+          period: row.dataset.period,
+          foodIncluded: row.dataset.foodIncluded === "true",
+          enabled: row.querySelector('[name="enabled"]').checked,
+          price: Number(row.querySelector('[name="price"]').value),
+          deposit: Number(row.querySelector('[name="deposit"]').value),
+          minimumStay: Number(row.querySelector('[name="minimumStay"]').value),
+          foodDetails: row.querySelector('[name="foodDetails"]')?.value || ""
         };
       });
       try {
         const result = await api(`/api/properties/${encodeURIComponent(propertyId)}/pricing`, { method: "PUT", body: JSON.stringify({ rates }) });
-        showToast("Prices saved. Occupiers will see these rates on the PG page.");
+        showToast("Pricing saved. Residents will see the matching sharing, stay and meal options.");
         await renderRatesAndNotices(moduleContent);
       } catch (error) {
         showToast(error.message);
@@ -1235,16 +1523,19 @@ function renderResidentTicket(ticket) {
     ticket.status === "waiting_for_resident" ? `
     <form class="ticket-reply-form" data-reply-ticket="${escapeHtml(ticket.id)}"><label>Reply to the property team<textarea name="message" maxlength="500" required placeholder="Add details or a good time to visit"></textarea></label><button class="button button-secondary" type="submit">Send reply</button></form>` : "";
   const assignee = ticket.assignedStaff ? `Assigned to ${escapeHtml(ticket.assignedStaff.name)}` : "The property team will assign a staff member";
-  return `<article class="resident-ticket">
-    <div class="resident-ticket-header"><div><span class="ticket-number">${escapeHtml(ticket.ticketNumber)}</span><span class="priority-pill priority-${escapeHtml(ticket.priority)}">${escapeHtml(ticketPriorityLabel(ticket.priority))} priority</span></div><span class="ticket-status status-${escapeHtml(ticket.status)}">${escapeHtml(ticketStatusLabel(ticket.status))}</span></div>
-    <h3>${escapeHtml(ticket.subject)}</h3><p class="resident-ticket-meta">${escapeHtml(ticket.category)} · Room ${escapeHtml(ticket.room)} · ${new Date(ticket.createdAt).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}</p>
-    <p class="resident-ticket-description">${escapeHtml(ticket.message)}</p><p class="ticket-assignment">${assignee}${ticket.accessPermission ? " · Entry permission given" : ""}</p>
-    ${actionButtons}
-    <details class="ticket-history"><summary>Updates · ${ticket.updates.length}</summary>${renderTicketTimeline(ticket.updates)}</details>
-  </article>`;
+  return `<details class="resident-ticket">
+    <summary class="resident-ticket-summary"><span class="resident-ticket-title">${escapeHtml(ticket.subject)}</span><span class="priority-pill priority-${escapeHtml(ticket.priority)}">${escapeHtml(ticketPriorityLabel(ticket.priority))} priority</span><span class="resident-ticket-chevron">${iconMarkup("chevron-down", 16)}</span></summary>
+    <div class="resident-ticket-content">
+      <div class="resident-ticket-header"><span class="ticket-number">${escapeHtml(ticket.ticketNumber)}</span><span class="ticket-status status-${escapeHtml(ticket.status)}">${escapeHtml(ticketStatusLabel(ticket.status))}</span></div>
+      <p class="resident-ticket-meta">${escapeHtml(ticket.category)} · Room ${escapeHtml(ticket.room)} · ${new Date(ticket.createdAt).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}</p>
+      <p class="resident-ticket-description">${escapeHtml(ticket.message)}</p><p class="ticket-assignment">${assignee}${ticket.accessPermission ? " · Entry permission given" : ""}</p>
+      ${actionButtons}
+      <details class="ticket-history"><summary>Updates · ${ticket.updates.length}</summary>${renderTicketTimeline(ticket.updates)}</details>
+    </div>
+  </details>`;
 }
 
-function bindResidentTicketActions(moduleContent) {
+function bindResidentTicketActions(moduleContent, sectionPage = "Resident app") {
   moduleContent.querySelectorAll("[data-resident-action]").forEach(button => button.addEventListener("click", async () => {
     try {
       await api(`/api/occupier/service-requests/${encodeURIComponent(button.dataset.ticketId)}`, {
@@ -1252,7 +1543,7 @@ function bindResidentTicketActions(moduleContent) {
         body: JSON.stringify({ action: button.dataset.residentAction })
       });
       showToast(button.dataset.residentAction === "confirm-resolution" ? "Thanks for confirming. This request is closed." : "We’ve asked the team to continue helping.");
-      await renderResidentPortal(moduleContent);
+      await renderResidentPortal(moduleContent, sectionPage);
     } catch (error) {
       showToast(error.message);
     }
@@ -1269,7 +1560,7 @@ function bindResidentTicketActions(moduleContent) {
         body: JSON.stringify({ action: "reply", message: body.message })
       });
       showToast("Your update was sent to the property team.");
-      await renderResidentPortal(moduleContent);
+      await renderResidentPortal(moduleContent, sectionPage);
     } catch (error) {
       showToast(error.message);
     } finally {
@@ -1278,13 +1569,21 @@ function bindResidentTicketActions(moduleContent) {
   }));
 }
 
-async function renderResidentPortal(moduleContent) {
+async function renderResidentPortal(moduleContent, sectionPage = "Resident app") {
   const [stay, residentPayments] = await Promise.all([
     api("/api/occupier/stay"),
     api("/api/occupier/payments")
   ]);
   if (!stay.hasActiveStay) {
     const applications = stay.applications || await api("/api/occupier/applications");
+    if (sectionPage !== "Resident app") {
+      const sectionContent = sectionPage === "Rent & payments"
+        ? `<article class="resident-card payment-history"><div class="resident-card-title"><span class="resident-icon tone-blue">${iconMarkup("wallet", 16)}</span><div><strong>Payment history</strong><small>Receipts remain available after a stay ends.</small></div></div>${renderResidentPaymentHistory(residentPayments)}</article>`
+        : `<article class="resident-card resident-section-empty"><span class="resident-icon tone-lavender">${iconMarkup(sectionPage === "Room details" ? "door" : "wrench", 17)}</span><h2>${sectionPage === "Room details" ? "Room details appear after approval" : "Maintenance is ready when you need it"}</h2><p>${sectionPage === "Room details" ? "Once a property owner approves your stay, your assigned room, bed and house rules will appear here." : "Service requests are available after your stay is approved."}</p><button class="button button-secondary" type="button" data-page="Resident app">View stay requests</button></article>`;
+      moduleContent.innerHTML = `<section class="resident-portal resident-section-page"><div class="resident-section-intro"><p class="eyebrow">YOUR RESIDENT ACCOUNT</p><h2>${escapeHtml(sectionPage)}</h2><p>${escapeHtml(pageDescriptions[sectionPage][1])}</p></div><div class="resident-section-content">${sectionContent}</div></section>`;
+      bindResidentPaymentActions(moduleContent, sectionPage);
+      return;
+    }
     moduleContent.innerHTML = `
       <section class="resident-portal resident-onboarding">
         <div class="resident-welcome"><div><p class="eyebrow">YOUR RESIDENT ACCOUNT</p><h2>Welcome, ${escapeHtml(state.user.fullName.split(" ")[0])}.</h2><p>Your stay details will appear here after a PG owner approves your request.</p></div><span class="resident-avatar">${escapeHtml(state.user.fullName.split(" ").map(part => part[0]).join("").slice(0, 2))}</span></div>
@@ -1295,7 +1594,7 @@ async function renderResidentPortal(moduleContent) {
         <article class="resident-card payment-history"><div class="resident-card-title"><span class="resident-icon tone-blue">${iconMarkup("wallet", 16)}</span><div><strong>Payment history</strong><small>Receipts remain available after a stay ends.</small></div></div>${renderResidentPaymentHistory(residentPayments)}</article>
       </section>`;
     moduleContent.querySelector("#findAStay").addEventListener("click", () => setPage("Find a PG"));
-    bindResidentPaymentActions(moduleContent);
+    bindResidentPaymentActions(moduleContent, sectionPage);
     return;
   }
   const dueDate = new Date(`${stay.nextDueDate}T00:00:00`);
@@ -1307,25 +1606,92 @@ async function renderResidentPortal(moduleContent) {
     <section class="resident-portal">
       <div class="resident-welcome"><div><p class="eyebrow">YOUR STAY, MADE SIMPLE</p><h2>Hey, ${escapeHtml(stay.resident.name.split(" ")[0])} <span class="welcome-spark">${iconMarkup("sparkles", 16)}</span></h2><p>Room ${escapeHtml(stay.room)} · ${escapeHtml(stay.property.name)}, ${escapeHtml(stay.property.location)}</p></div><span class="resident-avatar">${escapeHtml(stay.resident.name.split(" ").map(part => part[0]).join("").slice(0, 2))}</span></div>
       <div class="resident-summary-grid">
-        <article><span>Current rent</span><strong>${money(stay.billing.baseRent)}</strong><small>${escapeHtml(stay.plan.label)} · ${escapeHtml(stay.plan.period)}</small></article>
-        <article><span>Next due date</span><strong>${new Date(`${stay.nextDueDate}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}</strong><small>${rentStatus === "SETTLED" ? "Current period settled" : `${money(stay.billing.outstandingAmount)} due this period`}</small></article>
-        <article><span>Service requests</span><strong>${activeServiceRequests}</strong><small>${stay.serviceRequests.length} total · completed history retained</small></article>
+        <article><div class="resident-summary-label"><span class="resident-summary-icon tone-blue">${iconMarkup("wallet", 16)}</span><span>Current rent</span></div><strong>${money(stay.billing.baseRent)}</strong><small>${escapeHtml(stay.plan.label)} · ${escapeHtml(stay.plan.period)}</small></article>
+        <article><div class="resident-summary-label"><span class="resident-summary-icon tone-peach">${iconMarkup("calendar", 16)}</span><span>Next due date</span></div><strong>${new Date(`${stay.nextDueDate}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}</strong><small>${rentStatus === "SETTLED" ? "Current period settled" : `${money(stay.billing.outstandingAmount)} due this period`}</small></article>
+        <article><div class="resident-summary-label"><span class="resident-summary-icon tone-mint">${iconMarkup("wrench", 16)}</span><span>Service requests</span></div><strong>${activeServiceRequests}</strong><small>${stay.serviceRequests.length} total · completed history retained</small></article>
       </div>
       <div class="resident-grid">
-        <article class="resident-card rent-card"><div class="resident-card-top"><span>Next rent payment</span><span class="resident-status ${rentStatus.toLowerCase()}">${rentStatus}</span></div><strong>${money(stay.nextDueAmount)}</strong><p>Due ${new Date(`${stay.nextDueDate}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" })} · Room ${escapeHtml(stay.room)}</p><small>${escapeHtml(stay.plan.label)} · ${stay.plan.foodIncluded ? "Meals included" : "Meals not included"} · ${money(stay.plan.price)} / ${escapeHtml(stay.plan.period)}</small><small>Outstanding for this billing period: ${money(stay.billing.outstandingAmount)}</small>
+        <article class="resident-card rent-card" id="resident-rent-payments"><div class="resident-card-top"><span>Next rent payment</span><span class="resident-status ${rentStatus.toLowerCase()}">${rentStatus}</span></div><strong>${money(stay.nextDueAmount)}</strong><p>Due ${new Date(`${stay.nextDueDate}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" })} · Room ${escapeHtml(stay.room)}</p><small>${escapeHtml(stay.plan.label)} · ${stay.plan.foodIncluded ? "Meals included" : "Meals not included"} · ${money(stay.plan.price)} / ${escapeHtml(stay.plan.period)}</small><small>Outstanding for this billing period: ${money(stay.billing.outstandingAmount)}</small>
           <div class="resident-billing-note">Payable here is contracted rent only. Previous balances, partial-payment balances, additional charges, late fees and discounts are not tracked by the current billing system.</div>
           ${stay.billing.status === "pending" ? `<p class="demo-payment-note">A payment is pending for this billing period. Use the payment history below to complete an existing pending payment or cancel a DEMO attempt.</p>` : ""}
           ${stay.billing.canPay ? `<form id="demoRentPaymentForm" class="resident-demo-form"><label>DEMO outcome<select name="outcome"><option value="success">Successful</option><option value="failed">Failed</option><option value="pending">Pending</option><option value="cancelled">Cancelled</option></select></label><button class="button button-primary" type="submit">${iconMarkup("wallet", 14)} Pay rent (DEMO)</button></form><p class="demo-payment-note">Local simulation only. No gateway is configured and no money will be transferred.</p>` : stay.plan.period !== "month" ? `<p class="demo-payment-note">DEMO online payment is available for monthly stays only. Ask the owner to record daily-plan payments.</p>` : stay.billing.status === "paid" ? `<p class="demo-payment-note">This rent period is already recorded as paid.</p>` : stay.billing.status !== "pending" ? `<p class="demo-payment-note">Online payment becomes available in the rent due month.</p>` : ""}</article>
-        <article class="resident-card resident-requests-card"><div class="resident-card-title"><span class="resident-icon tone-peach">${iconMarkup("wrench", 16)}</span><div><strong>Your service requests</strong><small>Raise an issue and follow every update from your property team.</small></div></div><button class="resident-outline" id="newServiceRequest">${iconMarkup("plus", 14)} Raise a service request</button><div class="service-request-list">${stay.serviceRequests.length ? stay.serviceRequests.map(renderResidentTicket).join("") : `<p class="empty-inline">No requests yet. If something needs attention, your property team is here to help.</p>`}</div></article>
+        <article class="resident-card resident-requests-card" id="resident-maintenance"><div class="resident-card-title resident-request-heading"><span class="resident-icon tone-peach">${iconMarkup("wrench", 16)}</span><div><strong>Your service requests</strong><small>Raise an issue and follow every update from your property team.</small></div><button class="resident-outline" id="newServiceRequest">${iconMarkup("plus", 14)} Raise a service request</button></div><div class="service-request-list">${stay.serviceRequests.length ? stay.serviceRequests.map(renderResidentTicket).join("") : `<p class="empty-inline">No requests yet. If something needs attention, your property team is here to help.</p>`}</div></article>
         <article class="resident-card"><div class="resident-card-title"><span class="resident-icon tone-lavender">${iconMarkup("clipboard", 16)}</span><div><strong>Property notices</strong><small>Updates from ${escapeHtml(stay.property.name)}</small></div></div><div class="occupier-notices">${renderOccupierNotices(stay.notices)}</div></article>
-        <article class="resident-card"><div class="resident-card-title"><span class="resident-icon tone-mint">${iconMarkup("building", 16)}</span><div><strong>Your room &amp; stay</strong><small>Everything about your current stay</small></div></div><div class="resident-room"><span class="room-number">${escapeHtml(stay.room)}</span><span><strong>${escapeHtml(stay.bed)} · ${escapeHtml(stay.plan.label)}</strong><small>${escapeHtml(stay.property.amenities.join(" · "))}</small></span></div><div class="rule-list">${stay.property.houseRules.map(rule => `<p>• ${escapeHtml(rule)}</p>`).join("")}</div></article>
+        <article class="resident-card" id="resident-room-details"><div class="resident-card-title"><span class="resident-icon tone-mint">${iconMarkup("building", 16)}</span><div><strong>Your room &amp; stay</strong><small>Everything about your current stay</small></div></div><div class="resident-room"><span class="room-number">${escapeHtml(stay.room)}</span><span><strong>${escapeHtml(stay.bed)} · ${escapeHtml(stay.plan.label)}</strong><small>${escapeHtml(stay.property.amenities.join(" · "))}</small></span></div><div class="rule-list">${stay.property.houseRules.map(rule => `<p>• ${escapeHtml(rule)}</p>`).join("")}</div></article>
         <article class="resident-card payment-history"><div class="resident-card-title"><span class="resident-icon tone-blue">${iconMarkup("wallet", 16)}</span><div><strong>Payment history</strong><small>Your recorded transactions</small></div></div>${renderResidentPaymentHistory(residentPayments)}</article>
       </div>
       <p class="resident-footnote">A good place to call home. Need anything? Let your property team know.</p>
     </section>`;
-  moduleContent.querySelector("#newServiceRequest").addEventListener("click", () => document.getElementById("serviceRequestModal").showModal());
-  bindResidentPaymentActions(moduleContent);
-  bindResidentTicketActions(moduleContent);
+  if (sectionPage !== "Resident app") {
+    const sectionConfig = {
+      "Room details": { id: "resident-room-details", icon: "door" },
+      "Rent & payments": { id: "resident-rent-payments", icon: "wallet" },
+      Maintenance: { id: "resident-maintenance", icon: "wrench" }
+    }[sectionPage];
+    const selectedCard = moduleContent.querySelector(`#${sectionConfig.id}`);
+    const paymentHistory = sectionPage === "Rent & payments" ? moduleContent.querySelector(".payment-history") : null;
+    moduleContent.innerHTML = `<section class="resident-portal resident-section-page"><div class="resident-section-intro"><span class="resident-icon tone-lavender">${iconMarkup(sectionConfig.icon, 17)}</span><div><p class="eyebrow">YOUR RESIDENT ACCOUNT</p><h2>${escapeHtml(sectionPage)}</h2><p>${escapeHtml(pageDescriptions[sectionPage][1])}</p></div></div><div class="resident-section-content">${selectedCard?.outerHTML || ""}${paymentHistory?.outerHTML || ""}</div></section>`;
+  }
+  moduleContent.querySelector("#newServiceRequest")?.addEventListener("click", () => document.getElementById("serviceRequestModal").showModal());
+  bindResidentPaymentActions(moduleContent, sectionPage);
+  bindResidentTicketActions(moduleContent, sectionPage);
+}
+
+async function renderResidentServices(moduleContent, servicePage) {
+  const stay = await api("/api/occupier/stay");
+  const amenities = stay.hasActiveStay ? stay.property.amenities : [];
+  const rules = stay.hasActiveStay ? stay.property.houseRules : [];
+  const foodIncluded = stay.hasActiveStay && (stay.plan.foodIncluded || amenities.some(item => /food|meal/i.test(item)));
+  const laundryListed = amenities.some(item => /laundry/i.test(item));
+  const visitorRule = rules.find(rule => /visitor|guest/i.test(rule));
+  const services = [
+    {
+      title: "Food",
+      key: "food",
+      icon: "sparkles",
+      statusTone: foodIncluded ? "available" : "ask",
+      status: foodIncluded ? "Included in your plan" : "Ask your property team",
+      description: foodIncluded ? "Meals are included in your current stay plan." : "Meal options and availability can vary by property and rate."
+    },
+    {
+      title: "Laundry",
+      key: "laundry",
+      icon: "clipboard",
+      statusTone: laundryListed ? "available" : "ask",
+      status: laundryListed ? "Listed amenity" : "Ask your property team",
+      description: laundryListed ? "Laundry is listed among your property amenities." : "Check with your property team for laundry options and timings."
+    },
+    {
+      title: "Visitors",
+      key: "visitors",
+      icon: "users",
+      statusTone: "info",
+      status: visitorRule ? "See house rules" : "Check property guidance",
+      description: visitorRule || "Ask your property team about visitor hours, access and sign-in requirements."
+    },
+    {
+      title: "Emergency SOS",
+      key: "emergency",
+      icon: "shield",
+      statusTone: "emergency",
+      status: "Emergency help not provided in-app",
+      description: "Staywise does not dispatch emergency services. If you are in immediate danger, contact your local emergency services."
+    }
+  ];
+  const service = services.find(item => item.title === servicePage);
+  if (!service) throw new Error("This resident service is not available.");
+  moduleContent.innerHTML = `
+    <section class="resident-portal resident-section-page resident-services-page">
+      <div class="resident-section-intro resident-service-intro service-${service.key}"><span class="resident-icon">${iconMarkup(service.icon, 17)}</span><div><p class="eyebrow">YOUR SERVICES</p><h2>${escapeHtml(service.title)}</h2><p>${escapeHtml(pageDescriptions[servicePage][1])}</p></div></div>
+      ${!stay.hasActiveStay ? `<p class="resident-services-note">Service availability will be updated once a property approves your stay.</p>` : ""}
+      <div class="resident-services-list">
+        <article class="resident-service-item service-${service.key}">
+          <span class="resident-service-icon">${iconMarkup(service.icon, 19)}</span>
+          <div class="resident-service-copy"><h3>${escapeHtml(service.title)}</h3><p>${escapeHtml(service.description)}</p></div>
+          <span class="resident-service-status ${service.statusTone}">${escapeHtml(service.status)}</span>
+        </article>
+      </div>
+    </section>`;
 }
 
 function renderResidentPaymentHistory(payments) {
@@ -1341,7 +1707,7 @@ function renderResidentPaymentHistory(payments) {
   </div>`).join("");
 }
 
-function bindResidentPaymentActions(moduleContent) {
+function bindResidentPaymentActions(moduleContent, sectionPage = "Resident app") {
   const paymentForm = moduleContent.querySelector("#demoRentPaymentForm");
   if (paymentForm) paymentForm.addEventListener("submit", async event => {
     event.preventDefault();
@@ -1361,7 +1727,7 @@ function bindResidentPaymentActions(moduleContent) {
         ? "DEMO payment recorded as paid. No money was transferred."
         : `DEMO payment recorded as ${result.payment.status.toLowerCase()}. No money was transferred.`;
       showToast(message, result.payment.status === "Paid" ? "success" : "info");
-      await renderResidentPortal(moduleContent);
+      await renderResidentPortal(moduleContent, sectionPage);
     } catch (error) {
       button.disabled = false;
       showToast(error.message, "error");
@@ -1377,7 +1743,7 @@ function bindResidentPaymentActions(moduleContent) {
       showToast(result.payment.status === "Paid"
         ? "DEMO payment recorded as paid. No money was transferred."
         : "Payment status updated.", "success");
-      await renderResidentPortal(moduleContent);
+      await renderResidentPortal(moduleContent, sectionPage);
     } catch (error) {
       button.disabled = false;
       showToast(error.message, "error");
@@ -1388,7 +1754,7 @@ function bindResidentPaymentActions(moduleContent) {
     try {
       await api(`/api/occupier/payments/${encodeURIComponent(button.dataset.cancelDemoPayment)}/cancel`, { method: "POST" });
       showToast("Pending demo payment cancelled. No money was transferred.", "success");
-      await renderResidentPortal(moduleContent);
+      await renderResidentPortal(moduleContent, sectionPage);
     } catch (error) {
       button.disabled = false;
       showToast(error.message, "error");
@@ -1418,9 +1784,22 @@ async function renderFindPG(moduleContent) {
   const properties = await api(`/api/public/properties${searchParams.size ? `?${searchParams}` : ""}`);
   moduleContent.innerHTML = `
     <section class="public-search">
-      <div class="public-search-hero"><div><p class="eyebrow">YOUR NEXT CHAPTER STARTS HERE</p><h2>Find a PG that feels right.</h2><p>Compare the real price, meals and deposit before you send an enquiry.</p></div><span class="search-illustration">${iconMarkup("building", 54)}</span></div>
-      <form id="publicSearchForm" class="public-search-controls"><label>Search by area, PG or amenity<input name="q" placeholder="Search name, area or amenity" value="${escapeHtml(initialQuery)}"></label><label>City<input name="city" placeholder="Any city" value="${escapeHtml(initialCity)}"></label><button class="button button-primary" type="submit">${iconMarkup("search", 14)} Search PGs</button></form>
-      <div class="listing-heading"><div><h2>Places to stay</h2><p id="listingCount">${properties.length} PGs with public listings</p></div><span class="trust-note">No install needed to enquire</span></div>
+      <div class="public-search-hero">
+        <div class="public-search-copy">
+          <p class="eyebrow"><span></span> YOUR NEXT CHAPTER STARTS HERE</p>
+          <h2>Find a PG that feels right.</h2>
+          <p>Compare the real price, meals and deposit before you send an enquiry.</p>
+          <div class="public-search-highlights"><span>${iconMarkup("wallet", 15)} Clear pricing</span><span>${iconMarkup("sparkles", 15)} Amenities at a glance</span><span>${iconMarkup("heart", 15)} Enquire in moments</span></div>
+        </div>
+        <span class="search-illustration" aria-hidden="true">${iconMarkup("building", 54)}</span>
+        <span class="search-hero-orbit orbit-one" aria-hidden="true"></span><span class="search-hero-orbit orbit-two" aria-hidden="true"></span>
+      </div>
+      <form id="publicSearchForm" class="public-search-controls">
+        <label><span>Area, PG or amenity</span><span class="public-search-input">${iconMarkup("search", 16)}<input name="q" aria-label="Search name, area or amenity" placeholder="e.g. Indiranagar, Wi-Fi" value="${escapeHtml(initialQuery)}"></span></label>
+        <label><span>City</span><span class="public-search-input">${iconMarkup("building", 16)}<input name="city" aria-label="Search by city" placeholder="Any city" value="${escapeHtml(initialCity)}"></span></label>
+        <button class="button button-primary" type="submit">${iconMarkup("search", 15)} Search PGs</button>
+      </form>
+      <div class="listing-heading"><div><p class="eyebrow">YOUR SHORTLIST STARTS HERE</p><h2>Places to stay</h2><p id="listingCount">${properties.length} PGs with public listings</p></div><span class="trust-note">${iconMarkup("shield", 15)} No install needed to enquire</span></div>
       <div id="publicPropertyList" class="public-property-grid">${renderPublicPropertyCards(properties)}</div>
     </section>`;
   moduleContent.querySelector("#publicSearchForm").addEventListener("submit", async event => {
@@ -1445,14 +1824,25 @@ async function renderFindPG(moduleContent) {
 }
 
 function renderPublicPropertyCards(properties) {
-  if (!properties.length) return `<div class="empty-state">No public PGs match that search. Try another area or amenity.</div>`;
+  if (!properties.length) return `<div class="public-search-empty"><span>${iconMarkup("search", 20)}</span><h3>No stays match those details</h3><p>Try another area or city to discover more places.</p></div>`;
   return properties.map(property => {
-    const rates = property.rates;
+    const rates = property.rates.filter(rate => rate.enabled);
     const lowest = rates.length ? Math.min(...rates.map(rate => rate.price)) : null;
     const ratePeriod = rates.find(rate => rate.price === lowest)?.period;
     return `<article class="public-property-card">
-      <div class="public-property-cover ${escapeHtml(property.image)}"><span class="cover-house">${iconMarkup("building", 46)}</span><span class="availability-badge">${property.availableBeds} beds available</span></div>
-      <div class="public-property-body"><div class="listing-city">${escapeHtml(property.city)} · PG accommodation</div><h3>${escapeHtml(property.name)}</h3><p class="listing-location">${iconMarkup("building", 13)} ${escapeHtml(property.location)}</p><p class="listing-description">${escapeHtml(property.description)}</p><div class="amenity-list">${property.amenities.slice(0, 4).map(amenity => `<span>${escapeHtml(amenity)}</span>`).join("")}</div><div class="listing-price-row"><span>${lowest === null ? "Rates unavailable" : `From <strong>${money(lowest)}</strong> / ${ratePeriod === "day" ? "day" : "month"}`}</span><button class="button button-primary" data-view-property="${escapeHtml(property.id)}">See prices &amp; details ${iconMarkup("arrow-right", 14)}</button></div></div>
+      <div class="public-property-cover ${escapeHtml(property.image)}">
+        <span class="cover-house">${iconMarkup("building", 46)}</span>
+        <span class="public-cover-kicker">${iconMarkup("sparkles", 13)} A PLACE TO CALL HOME</span>
+        <span class="availability-badge">${iconMarkup("door", 13)} ${property.availableBeds} beds available</span>
+      </div>
+      <div class="public-property-body">
+        <div class="listing-city">${escapeHtml(property.city)} <span>·</span> PG accommodation</div>
+        <h3>${escapeHtml(property.name)}</h3>
+        <p class="listing-location">${iconMarkup("building", 14)} ${escapeHtml(property.location)}</p>
+        <p class="listing-description">${escapeHtml(property.description)}</p>
+        <div class="amenity-list">${property.amenities.slice(0, 4).map(amenity => `<span>${escapeHtml(amenity)}</span>`).join("")}</div>
+        <div class="listing-price-row"><span class="listing-price">${lowest === null ? "Rates unavailable" : `From <strong>${money(lowest)}</strong><small> / ${ratePeriod === "day" ? "day" : "month"}</small>`}</span><button class="button button-primary" data-view-property="${escapeHtml(property.id)}">See prices &amp; details ${iconMarkup("arrow-right", 14)}</button></div>
+      </div>
     </article>`;
   }).join("");
 }
@@ -1472,17 +1862,20 @@ function bindPublicPropertyCards(moduleContent) {
   }));
 }
 
-function renderPublicPropertyRates(property, selectedRateId) {
-  return property.rates.map(rate => `
+function renderPublicPropertyRates(property, sharingType, selectedRateId) {
+  const rates = property.rates.filter(rate => rate.enabled && rate.sharingType === sharingType);
+  if (!rates.length) return `<div class="empty-inline">No stay prices are available for this sharing type yet.</div>`;
+  return rates.map(rate => `
     <label class="public-rate ${rate.id === selectedRateId ? "selected" : ""}">
       <input type="radio" name="rateId" value="${escapeHtml(rate.id)}" ${rate.id === selectedRateId ? "checked" : ""}>
-      <span class="public-rate-copy"><strong>${rate.period === "day" ? "Day-wise" : "Monthly"} · ${rate.foodIncluded ? "With food" : "Without food"}</strong><small>${rate.foodIncluded ? escapeHtml(rate.foodDetails) : "Meals are not included"}</small><small>Security deposit: ${money(rate.deposit)} · Minimum ${rate.minimumStay} ${rate.period === "day" ? "day(s)" : "month(s)"}</small></span>
+      <span class="public-rate-copy"><strong>${rate.period === "day" ? "Daily Stay" : "Monthly Stay"} · Meals ${rate.foodIncluded ? "included" : "not included"}</strong><small>${rate.foodIncluded ? escapeHtml(rate.foodDetails) : "Meals are not included"}</small><small>Security deposit: ${money(rate.deposit)} · Minimum ${rate.minimumStay} ${rate.period === "day" ? "day(s)" : "month(s)"}</small></span>
       <span class="public-rate-price"><strong>${money(rate.price)}</strong><small>/ ${rate.period === "day" ? "day" : "month"}</small></span>
     </label>`).join("");
 }
 
 async function renderPublicProperty(moduleContent, property, onBack, onSignIn) {
-  const defaultRate = property.rates[0];
+  const defaultRate = property.rates.find(rate => rate.enabled);
+  const defaultSharingType = defaultRate?.sharingType || 1;
   const canRequestStay = state.user?.role === "resident";
   setBreadcrumb(property.name);
   moduleContent.innerHTML = `
@@ -1491,9 +1884,10 @@ async function renderPublicProperty(moduleContent, property, onBack, onSignIn) {
       <div class="public-detail-header"><div class="public-property-cover detail-cover ${escapeHtml(property.image)}"><span class="cover-house">${iconMarkup("building", 46)}</span><span class="availability-badge">${property.availableBeds} beds available</span></div><div class="detail-title"><p class="eyebrow">${escapeHtml(property.city)} · VERIFIED LISTING</p><h2>${escapeHtml(property.name)}</h2><p>${iconMarkup("building", 13)} ${escapeHtml(property.location)}</p><p>${escapeHtml(property.description)}</p><div class="amenity-list">${property.amenities.map(amenity => `<span>${escapeHtml(amenity)}</span>`).join("")}</div></div></div>
       <div class="public-detail-grid">
         <section class="setup-panel"><div class="setup-panel-heading"><div><h2>Choose your stay</h2><p>Prices are per person. Food inclusion and deposits are shown clearly.</p></div></div><form id="stayRequestForm" class="stay-request-form">
-          <div class="public-rates">${renderPublicPropertyRates(property, defaultRate?.id)}</div>
+          <label>Room sharing<select name="sharingType" id="publicSharingType">${(property.sharingTypes || [...new Set(property.rates.map(rate => rate.sharingType))]).map(sharingType => `<option value="${sharingType}" ${sharingType === defaultSharingType ? "selected" : ""}>${sharingType} Sharing</option>`).join("")}</select></label>
+          <div class="public-rates">${renderPublicPropertyRates(property, defaultSharingType, defaultRate?.id)}</div>
           ${canRequestStay ? `<div class="resident-account-summary"><strong>Requesting as ${escapeHtml(state.user.fullName)}</strong><small>${escapeHtml(state.user.email)} · ${escapeHtml(state.user.phone)}</small></div>` : `<div class="resident-account-summary"><strong>Resident account required</strong><small>Sign in or create a resident account to send a stay request.</small><button class="text-button" type="button" id="residentSignIn">Sign in / register ${iconMarkup("arrow-right", 14)}</button></div>`}
-          <div class="request-date-row"><label>Move-in date<input name="moveIn" type="date" required min="${new Date().toISOString().slice(0, 10)}"></label><label>Stay length<input name="stayLength" type="number" min="${defaultRate?.minimumStay || 1}" max="365" value="${defaultRate?.minimumStay || 1}" required><small id="stayLengthUnit">${defaultRate?.period === "day" ? "Days" : "Months"}</small></label></div>
+          <div class="request-date-row"><label><span>Move-in date</span><input name="moveIn" type="date" required min="${new Date().toISOString().slice(0, 10)}"></label><label><span class="stay-length-label">Stay length <small id="stayLengthUnit">(${defaultRate?.period === "day" ? "Days" : "Months"})</small></span><input name="stayLength" type="number" min="${defaultRate?.minimumStay || 1}" max="365" value="${defaultRate?.minimumStay || 1}" required></label></div>
           <div id="selectedRateSummary" class="selected-rate-summary"></div>
           <button class="button button-primary request-submit" type="submit" ${canRequestStay && defaultRate ? "" : "disabled"}>Request this stay ${iconMarkup("arrow-right", 15)}</button>
           <p class="privacy-note">The owner reviews your request before confirming a room. No payment is collected now.</p>
@@ -1521,23 +1915,42 @@ async function renderPublicProperty(moduleContent, property, onBack, onSignIn) {
     if (onSignIn) onSignIn();
     else showAuthScreen("login", "resident");
   });
-  const radios = Array.from(form.querySelectorAll('input[name="rateId"]'));
+  const sharingSelect = form.elements.sharingType;
+  const ratesContainer = form.querySelector(".public-rates");
+  let selectedRateId = defaultRate?.id || null;
   function updateSelectedRate() {
-    const rate = property.rates.find(item => item.id === form.elements.rateId?.value);
-    radios.forEach(radio => radio.closest(".public-rate").classList.toggle("selected", radio.checked));
+    const sharingType = Number(sharingSelect.value);
+    const selectedRadio = form.querySelector('input[name="rateId"]:checked');
+    const rate = property.rates.find(item => item.id === selectedRadio?.value && item.sharingType === sharingType && item.enabled);
     if (!rate) {
       moduleContent.querySelector("#selectedRateSummary").textContent = "Rates are not available for this stay yet.";
+      form.querySelector(".request-submit").disabled = true;
       return;
     }
+    form.querySelector(".request-submit").disabled = !canRequestStay;
     form.elements.stayLength.min = String(rate.minimumStay);
     form.elements.stayLength.value = String(Math.max(Number(form.elements.stayLength.value) || rate.minimumStay, rate.minimumStay));
-    moduleContent.querySelector("#stayLengthUnit").textContent = rate.period === "day" ? "Days" : "Months";
+    moduleContent.querySelector("#stayLengthUnit").textContent = rate.period === "day" ? "(Days)" : "(Months)";
     const estimated = rate.price * Number(form.elements.stayLength.value);
-    moduleContent.querySelector("#selectedRateSummary").innerHTML = `<span>Estimated stay price (${form.elements.stayLength.value} ${rate.period === "day" ? "day(s)" : "month(s)"})</span><strong>${money(estimated)}</strong><small>${money(rate.price)} / ${rate.period === "day" ? "day" : "month"} · ${rate.foodIncluded ? `Meals: ${escapeHtml(rate.foodDetails)}` : "Meals not included"} · Deposit ${money(rate.deposit)} extra</small>`;
+    moduleContent.querySelector("#selectedRateSummary").innerHTML = `<span>Estimated ${rate.period === "day" ? "daily" : "monthly"} stay price (${form.elements.stayLength.value} ${rate.period === "day" ? "day(s)" : "month(s)"}) · ${sharingType} sharing</span><strong>${money(estimated)}</strong><small>${money(rate.price)} / ${rate.period === "day" ? "day" : "month"} · ${rate.foodIncluded ? `Meals: ${escapeHtml(rate.foodDetails)}` : "Meals not included"} · Deposit ${money(rate.deposit)} extra</small>`;
   }
-  radios.forEach(radio => radio.addEventListener("change", updateSelectedRate));
+  function renderSelectedSharingRates() {
+    const sharingType = Number(sharingSelect.value);
+    const rates = property.rates.filter(rate => rate.enabled && rate.sharingType === sharingType);
+    if (!rates.some(rate => rate.id === selectedRateId)) selectedRateId = rates[0]?.id || null;
+    ratesContainer.innerHTML = renderPublicPropertyRates(property, sharingType, selectedRateId);
+    form.querySelectorAll('input[name="rateId"]').forEach(radio => radio.addEventListener("change", () => {
+      selectedRateId = radio.value;
+      updateSelectedRate();
+    }));
+    updateSelectedRate();
+  }
+  sharingSelect.addEventListener("change", () => {
+    selectedRateId = null;
+    renderSelectedSharingRates();
+  });
   form.elements.stayLength.addEventListener("input", updateSelectedRate);
-  updateSelectedRate();
+  renderSelectedSharingRates();
   form.addEventListener("submit", async event => {
     event.preventDefault();
     const releaseSubmit = beginFormSubmit(form, "Sending request…");
@@ -1587,8 +2000,8 @@ async function renderOperations(moduleContent) {
           <div class="owner-ticket-controls"><label>Assign staff<select data-ticket-assignee="${escapeHtml(ticket.id)}" ${["resolved", "closed"].includes(ticket.status) ? "disabled" : ""}><option value="">Unassigned</option>${propertyStaff.map(member => `<option value="${escapeHtml(member.id)}" ${member.id === ticket.assignedStaffId ? "selected" : ""}>${escapeHtml(member.name)} · ${escapeHtml(member.role)}</option>`).join("")}</select></label><label>Priority<select data-ticket-priority="${escapeHtml(ticket.id)}"><option value="low" ${ticket.priority === "low" ? "selected" : ""}>Low</option><option value="normal" ${ticket.priority === "normal" ? "selected" : ""}>Normal</option><option value="high" ${ticket.priority === "high" ? "selected" : ""}>High</option><option value="urgent" ${ticket.priority === "urgent" ? "selected" : ""}>Urgent</option></select></label><span class="entry-permission">${ticket.accessPermission ? "Resident allowed entry while away" : "Arrange entry with resident"}</span></div>
           <details class="ticket-history"><summary>Conversation &amp; work history · ${ticket.updates.length}</summary>${renderTicketTimeline(ticket.updates)}</details>
         </article>`;
-      }).join("") : `<div class="empty-state">No requests match these filters.</div>`}</div>
-      ${visibleTickets.length ? `<div id="ticketSearchEmpty" class="empty-state" hidden>No requests match your search.</div><nav id="ticketPagination" class="finance-pagination" aria-label="Service request pages"></nav>` : ""}
+      }).join("") : tickets.length ? "" : `<div class="empty-state">No service requests yet.</div>`}</div>
+      ${visibleTickets.length ? `<nav id="ticketPagination" class="finance-pagination" aria-label="Service request pages"></nav>` : ""}
       <p class="service-desk-note">Status changes and assignment notes are shared with the resident in their portal. Contact the resident before entering a room unless they gave permission.</p>
     </section>`;
   if (visibleTickets.length) bindListingControls({
@@ -1599,7 +2012,6 @@ async function renderOperations(moduleContent) {
     pageParam: "ticketPage",
     paginationSelector: "#ticketPagination",
     countSelector: "#ticketCount",
-    emptySelector: "#ticketSearchEmpty",
     pageSize: 10
   });
   const reload = () => renderOperations(moduleContent).catch(error => showToast(error.message, "error"));
@@ -1652,19 +2064,24 @@ async function renderStaffWorkspace(moduleContent) {
   if (state.user.role === "owner") {
     const directory = await api("/api/owner/staff-management");
     const selectedProperty = moduleContent.querySelector("#inviteProperty")?.value || state.properties[0]?.id;
+    const activePreviewId = moduleContent.dataset.staffEmailPreviewId;
+    const pendingInvitations = directory.invitations.filter(invitation => invitation.status === "pending").length;
     moduleContent.innerHTML = `
       <section class="setup-panel staff-management">
-        <div class="setup-panel-heading"><div><h2>Manage your staff</h2><p>Invite team members to a property. They’ll set their own password using a single-use link that expires after 48 hours.</p></div><span class="setup-icon">${iconMarkup("users", 16)}</span></div>
+        <div class="setup-panel-heading staff-management-heading"><div><p class="eyebrow">TEAM &amp; ACCESS</p><h2>Manage your staff</h2><p>Invite your team, keep property access organized, and manage accounts from one place.</p></div><span class="staff-management-hero-icon">${iconMarkup("users", 22)}</span><div class="staff-overview-metrics"><span><strong>${directory.staff.length}</strong>Team members</span><span><strong>${pendingInvitations}</strong>Invitations pending</span></div></div>
         ${state.properties.length ? `<form id="staffInviteForm" class="staff-invite-form" novalidate>
-          <label>Full name<input name="name" required minlength="2" maxlength="100" autocomplete="name" placeholder="Staff member's name"><small class="field-error" data-error-for="name" aria-live="polite"></small></label>
-          <label>Email address<input name="email" type="email" required maxlength="254" autocomplete="email" placeholder="name@example.com"><small class="field-error" data-error-for="email" aria-live="polite"></small></label>
-          <label>Mobile number${phoneInputMarkup("Mobile number", true)}<small class="field-error" data-error-for="phone" aria-live="polite"></small></label>
-          <label>Role / designation<input name="designation" required minlength="2" maxlength="100" placeholder="e.g. Property manager"><small class="field-error" data-error-for="designation" aria-live="polite"></small></label>
-          <label>Property<select id="inviteProperty" name="propertyId" required>${state.properties.map(property => `<option value="${escapeHtml(property.id)}" ${property.id === selectedProperty ? "selected" : ""}>${escapeHtml(property.name)}</option>`).join("")}</select><small class="field-error" data-error-for="propertyId" aria-live="polite"></small></label>
-          <button class="button button-primary" type="submit">Create invitation ${iconMarkup("arrow-right", 15)}</button>
+          <div class="staff-invite-form-heading"><span>${iconMarkup("users", 17)}</span><div><strong>Invite a teammate</strong><small>Choose their role and property access</small></div></div>
+          <div class="staff-invite-fields">
+            <label class="staff-field-name"><span>Full name</span><input name="name" required minlength="2" maxlength="100" autocomplete="name" placeholder="Enter full name"><small class="field-error" data-error-for="name" aria-live="polite"></small></label>
+            <label class="staff-field-email"><span>Email address</span><input name="email" type="email" required maxlength="254" autocomplete="email" placeholder="name@example.com"><small class="field-error" data-error-for="email" aria-live="polite"></small></label>
+            <label class="staff-field-phone"><span>Mobile number</span>${phoneInputMarkup("Mobile number", true, "9876543210")}<small class="field-error" data-error-for="phone" aria-live="polite"></small></label>
+            <label class="staff-field-designation"><span>Role / designation</span><input name="designation" required minlength="2" maxlength="100" placeholder="e.g. Manager"><small class="field-error" data-error-for="designation" aria-live="polite"></small></label>
+            <label class="staff-field-property"><span>Property</span><select id="inviteProperty" name="propertyId" required>${state.properties.map(property => `<option value="${escapeHtml(property.id)}" ${property.id === selectedProperty ? "selected" : ""}>${escapeHtml(property.name)}</option>`).join("")}</select><small class="field-error" data-error-for="propertyId" aria-live="polite"></small></label>
+            <button class="button button-primary" type="submit">Create invitation ${iconMarkup("arrow-right", 15)}</button>
+          </div>
         </form><p class="local-mail-note">${iconMarkup("info", 14)} No email provider is configured. Invitations are not emailed; use the secure local preview to share the activation link.</p>` : `<div class="empty-state">Create a PG property before inviting staff.</div>`}
         <div id="staffEmailPreview" class="staff-email-preview hidden"></div>
-        <section class="staff-management-section"><h3>Invitations</h3>
+        <section class="staff-management-section"><div class="staff-section-heading"><span class="staff-section-icon">${iconMarkup("mail", 16)}</span><div><h3>Invitations</h3><p>Track pending invites and follow up when teammates activate.</p></div></div>
           <div class="staff-directory">${directory.invitations.length ? directory.invitations.map(invitation => `<article class="staff-directory-row">
             <span class="staff-directory-avatar" aria-hidden="true">${escapeHtml((invitation.name || invitation.email || "?").split(/\s+/).slice(0, 2).map(part => part[0]).join("").toUpperCase())}</span>
             <span><strong>${escapeHtml(invitation.name || "Staff invitation")}</strong><small>${escapeHtml(invitation.email || "")} · ${escapeHtml(invitation.designation || "Staff")}</small></span>
@@ -1673,7 +2090,7 @@ async function renderStaffWorkspace(moduleContent) {
             <span class="staff-row-actions">${invitation.status === "pending" ? `<button class="button button-secondary" type="button" data-invitation-preview="${escapeHtml(invitation.id)}">Preview email</button><button class="button button-secondary" type="button" data-invitation-resend="${escapeHtml(invitation.id)}">Resend</button><button class="button button-danger" type="button" data-invitation-revoke="${escapeHtml(invitation.id)}">Revoke</button>` : ["expired", "revoked"].includes(invitation.status) ? `<button class="button button-secondary" type="button" data-invitation-resend="${escapeHtml(invitation.id)}">Resend invitation</button>` : ""}</span>
           </article>`).join("") : `<div class="empty-state">No invitations yet. Add a team member to get started.</div>`}</div>
         </section>
-        <section class="staff-management-section"><h3>Staff members</h3>
+        <section class="staff-management-section"><div class="staff-section-heading"><span class="staff-section-icon">${iconMarkup("users", 16)}</span><div><h3>Staff members</h3><p>View your team, update access, and keep assignments current.</p></div></div>
           <div class="staff-filter-row">
             <label>Search staff<input id="staffSearch" type="search" placeholder="Name, email or designation"></label>
             <label>Role / responsibility<select id="staffRoleFilter"><option value="all">All roles</option>${[...new Set(directory.staff.map(member => member.designation))].sort((a, b) => a.localeCompare(b)).map(role => `<option value="${escapeHtml(role)}">${escapeHtml(role)}</option>`).join("")}</select></label>
@@ -1684,6 +2101,13 @@ async function renderStaffWorkspace(moduleContent) {
           <nav class="staff-pagination" id="staffPagination" aria-label="Staff pages"></nav>
         </section>
       </section>`;
+    if (activePreviewId) {
+      if (directory.invitations.some(invitation => invitation.id === activePreviewId && invitation.status === "pending")) {
+        await showStaffEmailPreview(activePreviewId, moduleContent, false);
+      } else {
+        delete moduleContent.dataset.staffEmailPreviewId;
+      }
+    }
     const staffList = moduleContent.querySelector("#staffMemberList");
     const routeParams = new URLSearchParams(window.location.search);
     const pageSize = 10;
@@ -1723,7 +2147,7 @@ async function renderStaffWorkspace(moduleContent) {
           <button class="button button-secondary" type="button" data-staff-active="${escapeHtml(member.id)}" data-next-active="${!member.active}">${member.active ? "Deactivate" : "Activate"}</button>
           <button class="button button-danger" type="button" data-staff-delete="${escapeHtml(member.id)}">Delete</button>
         </span>
-      </article>`).join("") : `<div class="empty-state">${directory.staff.length ? "No staff match these filters." : "Staff who accept their invitation will appear here."}</div>`;
+      </article>`).join("") : directory.staff.length ? "" : `<div class="empty-state">Staff who accept their invitation will appear here.</div>`;
       const from = filtered.length ? (currentPage - 1) * pageSize + 1 : 0;
       const to = Math.min(currentPage * pageSize, filtered.length);
       staffPagination.innerHTML = pageCount > 1 ? `<span>Showing ${from}–${to} of ${filtered.length}</span><div><button class="button button-secondary" type="button" data-staff-page="${currentPage - 1}" ${currentPage === 1 ? "disabled" : ""}>Previous</button><span>Page ${currentPage} of ${pageCount}</span><button class="button button-secondary" type="button" data-staff-page="${currentPage + 1}" ${currentPage === pageCount ? "disabled" : ""}>Next</button></div>` : filtered.length ? `<span>Showing ${from}–${to} of ${filtered.length}</span>` : "";
@@ -1963,10 +2387,11 @@ async function renderStaffWorkspace(moduleContent) {
   }));
 }
 
-async function showStaffEmailPreview(invitationId, moduleContent) {
+async function showStaffEmailPreview(invitationId, moduleContent, scrollIntoView = true) {
   const preview = await api(`/api/owner/staff-invitations/${encodeURIComponent(invitationId)}/email-preview`);
   const container = moduleContent.querySelector("#staffEmailPreview");
   if (!container) return;
+  moduleContent.dataset.staffEmailPreviewId = invitationId;
   container.classList.remove("hidden");
   container.innerHTML = `
     <div class="email-preview-heading"><span class="feedback-icon success-icon" aria-hidden="true">${iconMarkup("check-circle", 17)}</span><div><h3>Local email preview</h3><p>Not delivered externally. Copy this secure activation link for local testing.</p></div></div>
@@ -1982,6 +2407,10 @@ async function showStaffEmailPreview(invitationId, moduleContent) {
       showToast("Clipboard is unavailable. Use the Open activation page button.", "warning");
     }
   });
+  if (scrollIntoView) {
+    const behavior = window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
+    container.scrollIntoView({ behavior, block: "center" });
+  }
 }
 
 async function renderPlatformAdmin(moduleContent) {
@@ -2075,14 +2504,14 @@ async function renderPlatformAdmin(moduleContent) {
       <div class="setup-panel-heading"><div><h2>PG owner accounts</h2><p>Approve new owners or control access for existing accounts.</p></div></div>
       <form class="admin-directory-filters" id="adminOwnerFilters"><label>Search owners<input name="search" type="search" value="${escapeHtml(ownerSearch)}" placeholder="PG, owner name or email"></label><button class="button button-primary" type="submit">Search</button></form>
       <div class="admin-status-tabs" role="group" aria-label="Filter PG owners">${ownerStatusOptions.map(([value, label, count]) => `<button type="button" data-owner-status="${value}" aria-pressed="${ownerStatus === value}">${label}<span>${count}</span></button>`).join("")}</div>
-      <div class="admin-table-wrap" role="region" aria-label="PG owner account results" tabindex="0"><table class="admin-directory-table"><thead><tr><th>PG / organization</th><th>Owner</th><th>Account status</th><th>Joined</th><th>Actions</th></tr></thead><tbody>${ownerRows || `<tr><td colspan="5"><div class="empty-state">${ownerSearch ? "No owners match your search." : "No PG owner accounts in this status."}</div></td></tr>`}</tbody></table></div>
+      <div class="admin-table-wrap" role="region" aria-label="PG owner account results" tabindex="0"><table class="admin-directory-table"><thead><tr><th>PG / organization</th><th>Owner</th><th>Account status</th><th>Joined</th><th>Actions</th></tr></thead><tbody>${ownerRows}</tbody></table></div>
       ${paginationMarkup("owner", directory)}
     </section>` : ""}
     ${view === "properties" ? `<section class="setup-panel admin-directory-panel">
       <div class="setup-panel-heading"><div><h2>PG listings</h2><p>Monitor listing visibility and safely deactivate or archive PGs.</p></div></div>
       <form class="admin-directory-filters" id="adminPropertyFilters"><label>Search PG listings<input name="search" type="search" value="${escapeHtml(propertySearch)}" placeholder="PG, owner, area or city"></label><button class="button button-primary" type="submit">Search</button></form>
       <div class="admin-status-tabs" role="group" aria-label="Filter PG listings">${listingStatusOptions.map(([value, label, count]) => `<button type="button" data-property-status="${value}" aria-pressed="${propertyStatus === value}">${label}<span>${count}</span></button>`).join("")}</div>
-      <div class="admin-table-wrap" role="region" aria-label="PG listing results" tabindex="0"><table class="admin-directory-table"><thead><tr><th>PG listing</th><th>Owner</th><th>Status / occupancy</th><th>Listed</th><th>Actions</th></tr></thead><tbody>${propertyRows || `<tr><td colspan="5"><div class="empty-state">${propertySearch ? "No PG listings match your search." : "No PG listings in this status."}</div></td></tr>`}</tbody></table></div>
+      <div class="admin-table-wrap" role="region" aria-label="PG listing results" tabindex="0"><table class="admin-directory-table"><thead><tr><th>PG listing</th><th>Owner</th><th>Status / occupancy</th><th>Listed</th><th>Actions</th></tr></thead><tbody>${propertyRows}</tbody></table></div>
       <p class="admin-retention-note">Delete safely archives a PG listing. Resident, payment, and expense history is retained; listings with active stays cannot be deactivated or archived.</p>
       ${paginationMarkup("property", directory)}
     </section>` : ""}
@@ -2184,31 +2613,187 @@ async function renderPlatformAdmin(moduleContent) {
 async function renderPropertiesPage(moduleContent) {
   const properties = state.properties;
   const routeParams = new URLSearchParams(window.location.search);
+  const propertySearchQuery = routeParams.get("propertySearch") || "";
+  const propertyStatusFilter = routeParams.get("propertyStatus") || "all";
+  const filteredProperties = properties.filter(property => {
+    const status = property.archived ? "archived" : property.active ? "active" : "inactive";
+    const searchable = `${property.name} ${property.location} ${property.city}`.toLowerCase();
+    return (!propertySearchQuery || searchable.includes(propertySearchQuery.toLowerCase()))
+      && (propertyStatusFilter === "all" || status === propertyStatusFilter);
+  });
+  const selectedProperty = filteredProperties.find(property => property.id === routeParams.get("property"))
+    || filteredProperties.find(property => property.id === state.selectedPropertyId)
+    || filteredProperties[0]
+    || null;
+  state.selectedPropertyId = selectedProperty?.id || null;
+  if (state.selectedRoomPropertyId !== selectedProperty?.id) {
+    state.selectedRoomPropertyId = selectedProperty?.id || null;
+    state.roomSharingFilter = "all";
+  }
+  let propertyRooms = [];
+  let roomInventoryError = "";
+  if (selectedProperty && state.user?.role === "owner") {
+    try {
+      propertyRooms = await api(`/api/properties/${encodeURIComponent(selectedProperty.id)}/rooms`);
+    } catch (error) {
+      roomInventoryError = error.message;
+    }
+  }
+  if (state.roomSharingFilter !== "all" && !propertyRooms.some(room => String(room.beds.length) === state.roomSharingFilter)) {
+    state.roomSharingFilter = "all";
+  }
+  const visibleRooms = state.roomSharingFilter === "all"
+    ? propertyRooms
+    : propertyRooms.filter(room => String(room.beds.length) === state.roomSharingFilter);
+  if (!visibleRooms.some(room => room.id === state.selectedRoomId)) state.selectedRoomId = visibleRooms[0]?.id || null;
+  const selectedRoom = propertyRooms.find(room => room.id === state.selectedRoomId) || null;
+  const available = selectedProperty ? Math.max(0, selectedProperty.capacity - selectedProperty.occupied) : 0;
+  const occupancy = selectedProperty?.capacity ? Math.min(100, Math.round((selectedProperty.occupied / selectedProperty.capacity) * 100)) : 0;
+  const activeRates = selectedProperty?.rates.filter(rate => rate.enabled).length || 0;
+  const statusLabel = selectedProperty?.archived
+    ? "Archived"
+    : selectedProperty?.active
+      ? selectedProperty.published ? "Published" : "Private draft"
+      : "Inactive";
   moduleContent.innerHTML = `
-    <section class="listing-toolbar"><label>Search properties<input id="propertySearch" type="search" value="${escapeHtml(routeParams.get("propertySearch") || "")}" placeholder="Name, area or city"></label><label>Status<select id="propertyStatusFilter"><option value="all">All properties</option><option value="active">Active</option><option value="inactive">Inactive</option><option value="archived">Archived</option></select></label><span id="propertySearchCount"></span></section>
-    ${properties.length ? `<section class="dynamic-property-grid" id="propertyList">${properties.map(property => {
-      const available = Math.max(0, property.capacity - property.occupied);
-      const occupancy = property.capacity ? Math.round((property.occupied / property.capacity) * 100) : 0;
-      const activeRates = property.rates.filter(rate => rate.enabled).length;
-      return `<article class="setup-panel dynamic-property-card" data-listing-search="${escapeHtml(`${property.name} ${property.location} ${property.city}`)}" data-property-search="${escapeHtml(`${property.name} ${property.location} ${property.city}`)}" data-property-status="${property.archived ? "archived" : property.active ? "active" : "inactive"}">
-        <div class="setup-panel-heading"><div><h2>${escapeHtml(property.name)}</h2><p>${escapeHtml(property.location)} · ${escapeHtml(property.city)}</p></div><span class="status-pill ${property.archived ? "inactive" : property.active ? (property.published ? "published" : "draft") : "inactive"}">${property.archived ? "Archived" : property.active ? (property.published ? "Published" : "Private draft") : "Inactive"}</span></div>
-        <p>${escapeHtml(property.description || "No property description added yet.")}</p>
-        <div class="property-summary-metrics"><span><strong>${property.occupied} / ${property.capacity}</strong><small>Beds occupied</small></span><span><strong>${available}</strong><small>Beds available</small></span><span><strong>${occupancy}%</strong><small>Occupancy</small></span><span><strong>${activeRates}</strong><small>Active rates</small></span></div>
-        <div class="mini-progress"><span style="width:${occupancy}%"></span></div>
-        ${property.archived ? `<p class="admin-retention-note">Archived by a platform administrator. Historical records are retained and this PG cannot be republished.</p>` : `<div class="staff-row-actions"><button class="button button-secondary" type="button" data-property-settings="${escapeHtml(property.id)}">Edit property &amp; rates</button><button class="button button-secondary" type="button" data-property-toggle="${escapeHtml(property.id)}" data-next-active="${!property.active}" ${property.occupied && property.active ? "disabled title=\"End or transfer active stays first\"" : ""}>${property.active ? "Deactivate" : "Activate"}</button><button class="button button-danger" type="button" data-property-delete="${escapeHtml(property.id)}">Delete if unused</button></div>`}
-      </article>`;
-    }).join("")}</section><div id="propertySearchEmpty" class="empty-state" hidden>No properties match these filters.</div><nav id="propertyPagination" class="finance-pagination" aria-label="Property pages"></nav>` : `<section class="empty-state">No PG properties yet. Add a property to start configuring rooms, pricing and notices.</section>`}`;
-  if (properties.length) bindListingControls({
-    container: moduleContent,
-    rowSelector: ".dynamic-property-card",
-    searchSelector: "#propertySearch",
-    searchParam: "propertySearch",
-    pageParam: "propertyPage",
-    paginationSelector: "#propertyPagination",
-    countSelector: "#propertySearchCount",
-    emptySelector: "#propertySearchEmpty",
-    pageSize: 10,
-    filters: [{ selector: "#propertyStatusFilter", param: "propertyStatus", datasetKey: "propertyStatus", defaultValue: "all" }]
+    <section class="property-workspace">
+      <aside class="property-list-panel" aria-label="Properties">
+        <div class="property-list-heading"><div><p class="eyebrow">PORTFOLIO</p><h2>Your properties</h2></div><span class="property-count-badge">${properties.length}</span></div>
+        ${properties.length ? `<div class="property-list-filters property-filter-row">
+          <label class="property-search-field"><span class="sr-only">Search properties</span><span>${iconMarkup("search", 16)}</span><input id="propertySearch" type="search" value="${escapeHtml(propertySearchQuery)}" placeholder="Find a property"></label>
+          <label class="sr-only" for="propertyStatusFilter">Filter by property status</label><select id="propertyStatusFilter" aria-label="Filter by property status"><option value="all" ${propertyStatusFilter === "all" ? "selected" : ""}>All statuses</option><option value="active" ${propertyStatusFilter === "active" ? "selected" : ""}>Active</option><option value="inactive" ${propertyStatusFilter === "inactive" ? "selected" : ""}>Inactive</option><option value="archived" ${propertyStatusFilter === "archived" ? "selected" : ""}>Archived</option></select>
+          <label class="sr-only" for="propertySelect">Select a property</label><select id="propertySelect" aria-label="Select a property" ${filteredProperties.length ? "" : "disabled"}>
+            ${filteredProperties.length ? filteredProperties.map(property => `<option value="${escapeHtml(property.id)}" ${property.id === selectedProperty?.id ? "selected" : ""}>${escapeHtml(property.name)}</option>`).join("") : `<option value=""></option>`}
+          </select>
+          <span class="property-search-count" id="propertySearchCount">${filteredProperties.length} matching · ${properties.length} total</span>
+        </div>` : `<div class="property-list-empty">No properties yet.</div>`}
+      </aside>
+      ${selectedProperty ? `<section class="property-detail-panel" aria-labelledby="selectedPropertyName">
+        <header class="property-detail-header">
+          <div class="property-detail-title">
+            <p class="eyebrow">PROPERTY DETAILS</p>
+            <h2 id="selectedPropertyName">${escapeHtml(selectedProperty.name)}</h2>
+            <p>${escapeHtml(selectedProperty.location)} · ${escapeHtml(selectedProperty.city)}</p>
+          </div>
+          <div class="property-detail-actions" aria-label="Property actions">
+            ${selectedProperty.archived ? "" : `
+              <button class="property-icon-action" type="button" data-property-settings="${escapeHtml(selectedProperty.id)}" aria-label="Edit ${escapeHtml(selectedProperty.name)}" title="Edit property">${iconMarkup("edit", 18)}</button>
+              <button class="property-icon-action ${selectedProperty.active ? "deactivate-action" : "activate-action"}" type="button" data-property-toggle="${escapeHtml(selectedProperty.id)}" data-next-active="${!selectedProperty.active}" aria-label="${selectedProperty.active ? "Deactivate" : "Activate"} ${escapeHtml(selectedProperty.name)}" title="${selectedProperty.active ? "Deactivate property" : "Activate property"}" ${selectedProperty.active && selectedProperty.occupied ? "disabled title=\"End or transfer active stays first\"" : ""}>${iconMarkup(selectedProperty.active ? "eye-off" : "check", 18)}</button>
+              <button class="property-icon-action delete-action" type="button" data-property-delete="${escapeHtml(selectedProperty.id)}" aria-label="Delete ${escapeHtml(selectedProperty.name)}" title="Delete property">${iconMarkup("trash", 18)}</button>
+            `}
+          </div>
+        </header>
+        <div class="property-detail-status-row"><span class="status-pill ${selectedProperty.archived ? "inactive" : selectedProperty.active ? (selectedProperty.published ? "published" : "draft") : "inactive"}">${statusLabel}</span><span>${activeRates} active ${activeRates === 1 ? "rate" : "rates"}</span></div>
+        <p class="property-detail-description">${escapeHtml(selectedProperty.description || "No description has been added for this property yet.")}</p>
+        <div class="property-detail-metrics">
+          <article><span>${iconMarkup("bed", 18)}</span><strong>${selectedProperty.occupied} / ${selectedProperty.capacity}</strong><small>Beds occupied</small></article>
+          <article><span>${iconMarkup("door", 18)}</span><strong>${available}</strong><small>Beds available</small></article>
+          <article><span>${iconMarkup("chart", 18)}</span><strong>${occupancy}%</strong><small>Occupancy</small></article>
+        </div>
+        <div class="property-detail-occupancy"><div><span>Bed occupancy</span><strong>${occupancy}%</strong></div><div class="mini-progress"><span style="width:${occupancy}%"></span></div></div>
+        ${selectedProperty.archived ? `<p class="admin-retention-note">Archived by a platform administrator. Historical records are retained and this property cannot be republished.</p>` : selectedProperty.active && selectedProperty.occupied ? `<p class="property-action-note">To deactivate this property, first end or transfer its ${selectedProperty.occupied} active ${selectedProperty.occupied === 1 ? "stay" : "stays"}.</p>` : ""}
+      </section>` : `<section class="property-detail-panel property-detail-empty"><span class="property-empty-icon">${iconMarkup("building", 28)}</span><h2>Select a property</h2><p>Choose a property name to view its details and actions.</p></section>`}
+      </section>
+      ${selectedProperty && state.user?.role === "owner" ? `
+        <section class="property-inventory-panel" aria-labelledby="roomInventoryTitle">
+          <header class="property-inventory-heading">
+            <div><p class="eyebrow">BED MANAGEMENT</p><h2 id="roomInventoryTitle">Rooms &amp; beds</h2>
+            <p>Choose a room to see its bed-by-bed availability.</p></div>
+            ${!selectedProperty.archived ? `<button class="button button-primary" type="button" data-room-form-toggle>${iconMarkup("plus", 15)} Add room</button>` : ""}
+          </header>
+          ${roomInventoryError ? `<div class="room-inventory-error" role="alert">${escapeHtml(roomInventoryError)} <button type="button" data-room-inventory-retry>Try again</button></div>` : ""}
+          ${!roomInventoryError && propertyRooms.length ? `
+            <div class="room-inventory-summary" aria-label="Room inventory summary">
+              <div class="room-inventory-stats">
+                <span class="room-inventory-stat">${iconMarkup("door", 15)}<strong>${propertyRooms.length}</strong> ${propertyRooms.length === 1 ? "room" : "rooms"}</span>
+                <span class="room-inventory-stat">${iconMarkup("bed", 15)}<strong>${propertyRooms.reduce((total, room) => total + room.beds.filter(bed => bed.status === "occupied").length, 0)}</strong> occupied</span>
+              </div>
+              <div class="room-sharing-filterbar">
+                <div class="room-sharing-filters" role="group" aria-label="Filter rooms by sharing">
+                  <button type="button" class="room-sharing-filter ${state.roomSharingFilter === "all" ? "selected" : ""}" data-room-sharing-filter="all" aria-pressed="${state.roomSharingFilter === "all"}">All rooms <span>${propertyRooms.length}</span></button>
+                  ${[...new Set(propertyRooms.map(room => room.beds.length).filter(count => count > 0))].sort((a, b) => a - b).map(count => {
+                    const countOfRooms = propertyRooms.filter(room => room.beds.length === count).length;
+                    return `<button type="button" class="room-sharing-filter ${state.roomSharingFilter === String(count) ? "selected" : ""}" data-room-sharing-filter="${count}" aria-pressed="${state.roomSharingFilter === String(count)}">${iconMarkup("bed", 14)} ${count} sharing <span>${countOfRooms}</span></button>`;
+                  }).join("")}
+                </div>
+              </div>
+            </div>
+            <div class="room-inventory-layout">
+              <nav class="room-selector" aria-label="Rooms">
+                ${visibleRooms.map(room => `<button type="button" class="room-selector-item" data-room-select="${escapeHtml(room.id)}" aria-pressed="${room.id === selectedRoom?.id}">
+                  <span>${iconMarkup("door", 17)}<strong>${escapeHtml(room.name)}</strong></span>
+                  <small>${room.beds.length ? `${room.beds.length} sharing` : "No beds configured"} · ${room.beds.filter(bed => bed.status === "occupied").length} occupied</small>
+                </button>`).join("")}
+              </nav>
+              ${selectedRoom ? `<div class="room-bed-panel">
+                <header class="room-bed-heading">
+                  <div><h3>${escapeHtml(selectedRoom.name)}</h3><p>${selectedRoom.beds.length ? `${selectedRoom.beds.length} sharing` : "No beds configured"}</p></div>
+                  <div class="room-bed-actions">
+                    ${!selectedProperty.archived ? `<button class="button button-secondary" type="button" data-bed-form-toggle>${iconMarkup("plus", 14)} Add beds</button><button class="property-icon-action delete-action" type="button" data-room-delete="${escapeHtml(selectedRoom.id)}" aria-label="Delete ${escapeHtml(selectedRoom.name)}" title="Delete room">${iconMarkup("trash", 17)}</button>` : ""}
+                  </div>
+                </header>
+                <div class="bed-status-legend"><span><i class="available"></i> Available</span><span><i class="occupied"></i> Occupied</span><span><i class="reserved"></i> Reserved</span><span><i class="maintenance"></i> Maintenance</span></div>
+                ${selectedRoom.beds.length ? `<div class="room-beds-grid">${[...selectedRoom.beds].sort((a, b) => ["occupied", "reserved", "available", "maintenance"].indexOf(a.status) - ["occupied", "reserved", "available", "maintenance"].indexOf(b.status)).map(bed => `<article class="room-bed-card bed-${bed.status}">
+                  <svg class="bed-card-visual" viewBox="0 0 100 56" aria-hidden="true" focusable="false"><path d="M14 32V18c0-8 13-13 36-13s36 5 36 13v14" fill="currentColor" fill-opacity=".12" stroke="currentColor" stroke-width="2"/><path d="M12 31h76v13H12z" fill="currentColor" fill-opacity=".22"/><rect x="18" y="21" width="27" height="12" rx="5" fill="currentColor" fill-opacity=".28"/><rect x="55" y="21" width="27" height="12" rx="5" fill="currentColor" fill-opacity=".28"/><path d="M10 44h80M14 44v8m72-8v8" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="3"/></svg>
+                  <div class="room-bed-card-top"><span class="room-bed-icon">${iconMarkup("bed", 20)}</span><strong>Bed ${escapeHtml(bed.label)}</strong><span class="bed-status-badge">${bed.status}</span></div>
+                  ${bed.status === "occupied" ? `<p>${escapeHtml(bed.residentName || "Active resident")}</p>` : `<p>${bed.status === "available" ? "Ready for assignment" : bed.status === "reserved" ? "Held for an upcoming stay" : "Unavailable for maintenance"}</p>`}
+                  ${bed.status !== "occupied" && !selectedProperty.archived ? `<div class="room-bed-card-actions"><label class="sr-only" for="bedStatus-${escapeHtml(bed.id)}">Change status for bed ${escapeHtml(bed.label)}</label><select id="bedStatus-${escapeHtml(bed.id)}" data-bed-status="${escapeHtml(bed.id)}" aria-label="Bed ${escapeHtml(bed.label)} status"><option value="available" ${bed.status === "available" ? "selected" : ""}>Available</option><option value="reserved" ${bed.status === "reserved" ? "selected" : ""}>Reserved</option><option value="maintenance" ${bed.status === "maintenance" ? "selected" : ""}>Maintenance</option></select><button type="button" class="icon-button" data-bed-delete="${escapeHtml(bed.id)}" aria-label="Remove bed ${escapeHtml(bed.label)}" title="Remove bed">${iconMarkup("trash", 15)}</button></div>` : ""}
+                </article>`).join("")}</div>` : `<div class="room-inventory-empty">No beds configured for this room yet. Add bed labels to see availability here.</div>`}
+              </div>` : ""}
+            </div>
+          ` : !roomInventoryError ? `<div class="room-inventory-empty room-inventory-empty-start"><span>${iconMarkup("door", 25)}</span><h3>Start with your first room</h3><p>Add rooms, then register their bed labels to manage availability at a glance.</p>${!selectedProperty.archived ? `<button class="button button-primary" type="button" data-room-form-toggle>${iconMarkup("plus", 15)} Add first room</button>` : ""}</div>` : ""}
+          ${!selectedProperty.archived ? `
+            <form class="inventory-inline-form" data-room-create-form hidden>
+              <label>Room name<input name="name" required maxlength="40" placeholder="e.g. Room 101"></label>
+              <button class="button button-primary" type="submit">Create room</button>
+              <button class="button button-secondary" type="button" data-room-form-cancel>Cancel</button>
+            </form>
+            ${selectedRoom ? `<form class="inventory-inline-form" data-bed-create-form hidden>
+              <label>Bed labels<input name="labels" required maxlength="500" placeholder="A, B, C"></label>
+              <small>Separate labels with commas. Bed labels must be unique within this property room.</small>
+              <button class="button button-primary" type="submit">Add beds</button>
+              <button class="button button-secondary" type="button" data-bed-form-cancel>Cancel</button>
+            </form>` : ""}
+          ` : ""}
+        </section>
+      ` : ""}
+      `;
+  const propertySearch = moduleContent.querySelector("#propertySearch");
+  const propertyStatus = moduleContent.querySelector("#propertyStatusFilter");
+  const propertySelect = moduleContent.querySelector("#propertySelect");
+  let propertyFilterTimer;
+  const applyPropertyFilters = () => {
+    clearTimeout(propertyFilterTimer);
+    propertyFilterTimer = setTimeout(async () => {
+      const searchValue = propertySearch.value;
+      const selectionStart = propertySearch.selectionStart;
+      const url = new URL(window.location.href);
+      const search = searchValue.trim();
+      if (search) url.searchParams.set("propertySearch", search);
+      else url.searchParams.delete("propertySearch");
+      if (propertyStatus.value !== "all") url.searchParams.set("propertyStatus", propertyStatus.value);
+      else url.searchParams.delete("propertyStatus");
+      url.searchParams.delete("property");
+      history.replaceState({ page: state.page }, "", `${url.pathname}${url.search}${url.hash}`);
+      state.selectedPropertyId = null;
+      state.selectedRoomId = null;
+      await renderPropertiesPage(moduleContent);
+      const searchInput = moduleContent.querySelector("#propertySearch");
+      searchInput?.focus();
+      if (selectionStart !== null) searchInput?.setSelectionRange(selectionStart, selectionStart);
+    }, propertySearch === document.activeElement ? 250 : 0);
+  };
+  propertySearch?.addEventListener("input", applyPropertyFilters);
+  propertyStatus?.addEventListener("change", applyPropertyFilters);
+  propertySelect?.addEventListener("change", async () => {
+    state.selectedPropertyId = propertySelect.value || null;
+    state.selectedRoomId = null;
+    const url = new URL(window.location.href);
+    if (state.selectedPropertyId) url.searchParams.set("property", state.selectedPropertyId);
+    else url.searchParams.delete("property");
+    history.replaceState({ page: state.page }, "", `${url.pathname}${url.search}${url.hash}`);
+    await renderPropertiesPage(moduleContent);
+    moduleContent.querySelector("#propertySelect")?.focus();
   });
   moduleContent.querySelectorAll("[data-property-settings]").forEach(button => button.addEventListener("click", () => {
     state.selectedPropertyId = button.dataset.propertySettings;
@@ -2242,8 +2827,118 @@ async function renderPropertiesPage(moduleContent) {
     try {
       await api(`/api/properties/${encodeURIComponent(property.id)}`, { method: "DELETE", body: JSON.stringify({}) });
       state.properties = properties.filter(item => item.id !== property.id);
+      state.selectedPropertyId = state.properties[0]?.id || null;
       showToast("Unused property deleted.", "success");
       await renderPropertiesPage(moduleContent);
+    } catch (error) {
+      showToast(error.message, "error");
+      button.disabled = false;
+    }
+  }));
+  moduleContent.querySelector("[data-room-inventory-retry]")?.addEventListener("click", () => {
+    renderPropertiesPage(moduleContent).catch(error => showToast(error.message, "error"));
+  });
+  moduleContent.querySelectorAll("[data-room-select]").forEach(button => button.addEventListener("click", async () => {
+    state.selectedRoomId = button.dataset.roomSelect;
+    await renderPropertiesPage(moduleContent);
+    moduleContent.querySelector(`[data-room-select="${CSS.escape(state.selectedRoomId)}"]`)?.focus();
+  }));
+  moduleContent.querySelectorAll("[data-room-sharing-filter]").forEach(button => button.addEventListener("click", async () => {
+    state.roomSharingFilter = button.dataset.roomSharingFilter;
+    await renderPropertiesPage(moduleContent);
+    moduleContent.querySelector(`[data-room-sharing-filter="${CSS.escape(state.roomSharingFilter)}"]`)?.focus();
+  }));
+  moduleContent.querySelectorAll("[data-room-form-toggle]").forEach(button => button.addEventListener("click", () => {
+    const form = moduleContent.querySelector("[data-room-create-form]");
+    form.hidden = false;
+    form.querySelector("input").focus();
+  }));
+  moduleContent.querySelector("[data-room-form-cancel]")?.addEventListener("click", () => {
+    moduleContent.querySelector("[data-room-create-form]").hidden = true;
+  });
+  moduleContent.querySelector("[data-room-create-form]")?.addEventListener("submit", async event => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const submit = form.querySelector('[type="submit"]');
+    submit.disabled = true;
+    try {
+      await api(`/api/properties/${encodeURIComponent(selectedProperty.id)}/rooms`, {
+        method: "POST",
+        body: JSON.stringify({ name: form.elements.name.value.trim() })
+      });
+      state.selectedRoomId = null;
+      await renderPropertiesPage(moduleContent);
+      moduleContent.querySelector("[data-room-select][aria-pressed='true']")?.focus();
+      showToast("Room created.", "success");
+    } catch (error) {
+      showToast(error.message, "error");
+      submit.disabled = false;
+    }
+  });
+  moduleContent.querySelector("[data-bed-form-toggle]")?.addEventListener("click", () => {
+    const form = moduleContent.querySelector("[data-bed-create-form]");
+    form.hidden = false;
+    form.querySelector("input").focus();
+  });
+  moduleContent.querySelector("[data-bed-form-cancel]")?.addEventListener("click", () => {
+    moduleContent.querySelector("[data-bed-create-form]").hidden = true;
+  });
+  moduleContent.querySelector("[data-bed-create-form]")?.addEventListener("submit", async event => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const submit = form.querySelector('[type="submit"]');
+    const labels = form.elements.labels.value.split(",").map(label => label.trim()).filter(Boolean);
+    submit.disabled = true;
+    try {
+      await api(`/api/properties/${encodeURIComponent(selectedProperty.id)}/rooms/${encodeURIComponent(selectedRoom.id)}/beds`, {
+        method: "POST",
+        body: JSON.stringify({ beds: labels })
+      });
+      await renderPropertiesPage(moduleContent);
+      showToast(`${labels.length} ${labels.length === 1 ? "bed" : "beds"} added.`, "success");
+    } catch (error) {
+      showToast(error.message, "error");
+      submit.disabled = false;
+    }
+  });
+  moduleContent.querySelectorAll("[data-bed-status]").forEach(select => select.addEventListener("change", async () => {
+    select.disabled = true;
+    try {
+      await api(`/api/property-beds/${encodeURIComponent(select.dataset.bedStatus)}`, {
+        method: "PATCH",
+        body: JSON.stringify({ status: select.value })
+      });
+      await renderPropertiesPage(moduleContent);
+      showToast("Bed status updated.", "success");
+    } catch (error) {
+      showToast(error.message, "error");
+      select.disabled = false;
+    }
+  }));
+  moduleContent.querySelectorAll("[data-bed-delete]").forEach(button => button.addEventListener("click", async () => {
+    if (!(await confirmAction("Remove this bed from the room? Beds with stay history cannot be removed.", {
+      title: "Remove bed", confirmLabel: "Remove bed", destructive: true
+    }))) return;
+    button.disabled = true;
+    try {
+      await api(`/api/property-beds/${encodeURIComponent(button.dataset.bedDelete)}`, { method: "DELETE", body: JSON.stringify({}) });
+      await renderPropertiesPage(moduleContent);
+      showToast("Bed removed.", "success");
+    } catch (error) {
+      showToast(error.message, "error");
+      button.disabled = false;
+    }
+  }));
+  moduleContent.querySelectorAll("[data-room-delete]").forEach(button => button.addEventListener("click", async () => {
+    if (!(await confirmAction(`Delete ${selectedRoom.name} and its bed inventory? Rooms with stay history cannot be deleted.`, {
+      title: "Delete room", confirmLabel: "Delete room", destructive: true
+    }))) return;
+    button.disabled = true;
+    try {
+      await api(`/api/property-rooms/${encodeURIComponent(button.dataset.roomDelete)}`, { method: "DELETE", body: JSON.stringify({}) });
+      state.selectedRoomId = null;
+      await renderPropertiesPage(moduleContent);
+      showToast("Room deleted.", "success");
     } catch (error) {
       showToast(error.message, "error");
       button.disabled = false;
@@ -2254,17 +2949,34 @@ async function renderPropertiesPage(moduleContent) {
 async function renderResidentsPage(moduleContent) {
   const residents = await api("/api/residents");
   state.residents = residents;
+  const reportingMonth = state.dashboard?.filters?.month || new Date().toISOString().slice(0, 7);
+  const activeResidents = residents.filter(resident => resident.status === "active");
+  const endedResidents = residents.length - activeResidents.length;
+  const dueThisMonth = activeResidents.filter(resident => resident.nextDueDate?.slice(0, 7) === reportingMonth).length;
+  const reportingMonthLabel = new Date(`${reportingMonth}-01T12:00:00`).toLocaleDateString("en-IN", { month: "long", year: "numeric" });
   moduleContent.innerHTML = residents.length ? `
-    <section class="setup-panel">
-      <div class="setup-panel-heading"><div><h2>Resident stays</h2><p>Resident records and room assignments stored for your properties.</p></div><span class="setup-icon">${residents.length}</span></div>
-      <div class="listing-toolbar"><label>Search residents<input id="residentSearch" type="search" placeholder="Name, property or room"></label><label>Property<select id="residentPropertyFilter"><option value="all">All properties</option>${state.properties.map(property => `<option value="${escapeHtml(property.id)}">${escapeHtml(property.name)}</option>`).join("")}</select></label><label>Status<select id="residentStatusFilter"><option value="all">All stays</option><option value="active">Active</option><option value="ended">Ended</option></select></label><span id="residentSearchCount"></span></div>
-      <div class="lead-table-wrap responsive-table" role="region" aria-label="Resident stay records" tabindex="0"><table class="lead-table resident-table"><thead><tr><th>RESIDENT</th><th>PROPERTY</th><th>ROOM / BED</th><th>PLAN</th><th>START DATE</th><th>NEXT DUE</th><th>STATUS</th><th>ACTIONS</th></tr></thead><tbody>${residents.map(resident => {
+    <section class="resident-workspace">
+      <div class="resident-summary-grid" aria-label="Resident stay overview">
+        <article class="resident-summary-card resident-summary-total"><span class="resident-summary-icon">${iconMarkup("users", 17)}</span><span class="resident-summary-copy"><small>Total residents</small><strong>${residents.length}</strong></span></article>
+        <article class="resident-summary-card resident-summary-active"><span class="resident-summary-icon">${iconMarkup("bed", 17)}</span><span class="resident-summary-copy"><small>Active stays</small><strong>${activeResidents.length}</strong></span></article>
+        <article class="resident-summary-card resident-summary-due"><span class="resident-summary-icon">${iconMarkup("calendar", 17)}</span><span class="resident-summary-copy"><small>Due in ${escapeHtml(reportingMonthLabel)}</small><strong>${dueThisMonth}</strong></span></article>
+        <article class="resident-summary-card resident-summary-ended"><span class="resident-summary-icon">${iconMarkup("clock", 17)}</span><span class="resident-summary-copy"><small>Past stays</small><strong>${endedResidents}</strong></span></article>
+      </div>
+      <section class="setup-panel resident-directory-panel">
+        <div class="setup-panel-heading"><div><h2>Resident directory</h2><p>Keep resident details, room assignments and stay dates close at hand.</p></div><span class="resident-period-badge">${iconMarkup("calendar", 14)} ${escapeHtml(reportingMonthLabel)}</span></div>
+        <div class="resident-filter-panel">
+          <div class="listing-toolbar resident-filter-toolbar"><label>Search residents<input id="residentSearch" type="search" placeholder="Name, phone, property or room"></label><label>Property<select id="residentPropertyFilter"><option value="all">All properties</option>${state.properties.map(property => `<option value="${escapeHtml(property.id)}">${escapeHtml(property.name)}</option>`).join("")}</select></label><label>Status<select id="residentStatusFilter"><option value="all">All stays</option><option value="active">Active</option><option value="ended">Ended</option></select></label></div>
+          <div class="resident-results-meta"><span id="residentSearchCount" aria-live="polite"></span></div>
+        </div>
+        <div class="lead-table-wrap responsive-table resident-table-wrap" role="region" aria-label="Resident stay records" tabindex="0"><table class="lead-table resident-table"><thead><tr><th>RESIDENT</th><th>PROPERTY</th><th>ROOM / BED</th><th>PLAN &amp; RENT</th><th>START DATE</th><th>NEXT DUE</th><th>STATUS</th><th>ACTIONS</th></tr></thead><tbody>${residents.map(resident => {
         const property = state.properties.find(item => item.id === resident.propertyId);
         const plan = property?.rates.find(rate => rate.id === resident.planId);
-        return `<tr data-listing-search="${escapeHtml(`${resident.resident.name} ${resident.resident.phone || ""} ${resident.property} ${resident.room} ${resident.bed}`)}" data-resident-search="${escapeHtml(`${resident.resident.name} ${resident.resident.phone || ""} ${resident.property} ${resident.room} ${resident.bed}`)}" data-resident-property="${escapeHtml(resident.propertyId)}" data-resident-status="${escapeHtml(resident.status)}"><td><span class="lead-person"><span class="lead-initials">${escapeHtml(resident.resident.name.split(/\s+/).slice(0, 2).map(part => part[0]).join("").toUpperCase())}</span><span><strong>${escapeHtml(resident.resident.name)}</strong><small>${escapeHtml(resident.resident.phone || "No phone recorded")}</small></span></span></td><td>${escapeHtml(resident.property)}</td><td>${escapeHtml(resident.room)} · ${escapeHtml(resident.bed)}</td><td>${escapeHtml(plan ? rateLabel(plan) : "Rate unavailable")} · ${money(resident.contractedPrice)}</td><td>${escapeHtml(validDateForDisplay(resident.startDate))}</td><td>${escapeHtml(validDateForDisplay(resident.nextDueDate))}</td><td><span class="status-pill ${escapeHtml(statusClass(resident.status))}">${escapeHtml(resident.status)}</span></td><td><div class="staff-row-actions">${resident.status === "active" ? `<button class="button button-secondary" type="button" data-stay-edit="${escapeHtml(resident.id)}">Edit stay</button><button class="button button-danger" type="button" data-stay-end="${escapeHtml(resident.id)}">End stay</button>` : `<span class="muted-text">History retained</span>`}</div></td></tr>`;
+        const residentStatusLabel = resident.status.replaceAll("_", " ").replace(/\b\w/g, character => character.toUpperCase());
+        return `<tr data-listing-search="${escapeHtml(`${resident.resident.name} ${resident.resident.phone || ""} ${resident.property} ${resident.room} ${resident.bed}`)}" data-resident-search="${escapeHtml(`${resident.resident.name} ${resident.resident.phone || ""} ${resident.property} ${resident.room} ${resident.bed}`)}" data-resident-property="${escapeHtml(resident.propertyId)}" data-resident-status="${escapeHtml(resident.status)}"><td><span class="lead-person"><span class="lead-initials">${escapeHtml(resident.resident.name.split(/\s+/).slice(0, 2).map(part => part[0]).join("").toUpperCase())}</span><span><strong>${escapeHtml(resident.resident.name)}</strong><small>${escapeHtml(resident.resident.phone || "No phone recorded")}</small></span></span></td><td><span class="resident-detail-cell">${iconMarkup("building", 14)}<span>${escapeHtml(resident.property)}</span></span></td><td><span class="resident-detail-cell">${iconMarkup("bed", 14)}<span>${escapeHtml(resident.room)} · ${escapeHtml(resident.bed)}</span></span></td><td><span class="resident-plan-cell"><span>${escapeHtml(plan ? rateLabel(plan) : "Rate unavailable")}</span><strong>${money(resident.contractedPrice)}</strong></span></td><td><span class="resident-date-cell">${iconMarkup("calendar", 14)}<span>${escapeHtml(validDateForDisplay(resident.startDate))}</span></span></td><td><span class="resident-date-cell">${iconMarkup("calendar", 14)}<span>${escapeHtml(validDateForDisplay(resident.nextDueDate))}</span></span></td><td><span class="status-pill ${escapeHtml(statusClass(resident.status))}">${escapeHtml(residentStatusLabel)}</span></td><td><div class="staff-row-actions resident-row-actions">${resident.status === "active" ? `<button class="button button-secondary" type="button" data-stay-edit="${escapeHtml(resident.id)}" aria-label="Edit stay for ${escapeHtml(resident.resident.name)}" title="Edit stay">${iconMarkup("edit", 16)}</button><button class="button button-danger" type="button" data-stay-end="${escapeHtml(resident.id)}" aria-label="End stay for ${escapeHtml(resident.resident.name)}" title="End stay">${iconMarkup("logout", 16)}</button>` : `<span class="muted-text">History retained</span>`}</div></td></tr>`;
       }).join("")}</tbody></table></div>
-      <div id="residentSearchEmpty" class="empty-state" hidden>No residents match these filters.</div><nav id="residentPagination" class="finance-pagination" aria-label="Resident pages"></nav>
-    </section>` : `<section class="empty-state">No resident stays are recorded yet. Approved stay requests will appear here.</section>`;
+        <nav id="residentPagination" class="finance-pagination" aria-label="Resident pages"></nav>
+      </section>
+    </section>` : `<section class="resident-zero-state"><span class="resident-zero-icon">${iconMarkup("users", 24)}</span><div><h2>Your resident list is ready to grow</h2><p>Approved stay requests will appear here as residents move in. You can review incoming requests from Bookings &amp; leads.</p></div><button class="button button-secondary" type="button" data-page="Bookings &amp; leads">Review stay requests ${iconMarkup("arrow-right", 14)}</button></section>`;
   if (residents.length) bindListingControls({
     container: moduleContent,
     rowSelector: "tbody tr[data-listing-search]",
@@ -2273,7 +2985,6 @@ async function renderResidentsPage(moduleContent) {
     pageParam: "residentPage",
     paginationSelector: "#residentPagination",
     countSelector: "#residentSearchCount",
-    emptySelector: "#residentSearchEmpty",
     pageSize: 10,
     filters: [
       { selector: "#residentPropertyFilter", param: "residentProperty", datasetKey: "residentProperty", defaultValue: "all" },
@@ -2435,7 +3146,7 @@ async function renderPayments(moduleContent) {
         ${payment.status.toLowerCase() === "paid" ? `<a class="button button-secondary" href="/api/owner/payments/${encodeURIComponent(payment.id)}/receipt.pdf" download>Receipt</a>` : ""}
         ${!payment.isDemo ? `<button class="button button-secondary" type="button" data-payment-edit="${escapeHtml(payment.id)}">Correct</button>` : ""}
       </td>
-    </tr>`).join("") : `<tr><td colspan="9"><div class="empty-state">${finance.payments.length ? "No transactions match these filters." : "No payments have been recorded yet."}</div></td></tr>`;
+    </tr>`).join("") : finance.payments.length ? "" : `<tr><td colspan="9"><div class="empty-state">No payments have been recorded yet.</div></td></tr>`;
     moduleContent.querySelector("#paymentPagination").innerHTML = matches.length > pageSize
       ? `<span>Page ${page} of ${pageCount}</span><button type="button" class="button button-secondary" data-finance-page="${page - 1}" ${page === 1 ? "disabled" : ""}>Previous</button><button type="button" class="button button-secondary" data-finance-page="${page + 1}" ${page === pageCount ? "disabled" : ""}>Next</button>`
       : "";
@@ -2560,13 +3271,13 @@ async function renderGrowthCentre(moduleContent) {
   }));
 }
 
-async function renderAnalytics(moduleContent) {
+async function renderAnalytics(moduleContent, dashboardData = null) {
   const locationParams = new URLSearchParams(window.location.search);
   const dashboardParams = new URLSearchParams();
   ["month", "year", "from", "to", "propertyId"].forEach(key => {
     if (locationParams.has(key)) dashboardParams.set(key, locationParams.get(key));
   });
-  const dashboard = await api(`/api/dashboard${dashboardParams.size ? `?${dashboardParams}` : ""}`);
+  const dashboard = dashboardData || await api(`/api/dashboard${dashboardParams.size ? `?${dashboardParams}` : ""}`);
   state.dashboard = dashboard;
   const years = Array.from(new Set([
     ...Array.from({ length: 5 }, (_, index) => new Date().getFullYear() - index),
@@ -2648,7 +3359,10 @@ async function renderAnalytics(moduleContent) {
 async function renderModule(page) {
   if (page === "Rates & notices") return renderRatesAndNotices(document.getElementById("moduleContent"));
   if (page === "Find a PG") return renderFindPG(document.getElementById("moduleContent"));
-  if (page === "Resident app") return renderResidentPortal(document.getElementById("moduleContent"));
+  if (["Resident app", "Room details", "Rent & payments", "Maintenance"].includes(page)) {
+    return renderResidentPortal(document.getElementById("moduleContent"), page);
+  }
+  if (residentServicePages.includes(page)) return renderResidentServices(document.getElementById("moduleContent"), page);
   if (page === "Bookings & leads") return renderLeadsInbox(document.getElementById("moduleContent"));
   if (page === "Operations") return renderOperations(document.getElementById("moduleContent"));
   if (page === "Staff workspace") return renderStaffWorkspace(document.getElementById("moduleContent"));
@@ -2694,6 +3408,23 @@ function setMobileNavigationOpen(open, { restoreFocus = false } = {}) {
   else if (restoreFocus && mobileViewport) menuButton.focus();
 }
 
+function setWorkspaceMenuOpen(open, { restoreFocus = false } = {}) {
+  const trigger = document.getElementById("workspaceSwitcher");
+  const menu = document.getElementById("workspaceMenu");
+  if (!trigger || !menu) return;
+  trigger.setAttribute("aria-expanded", String(open));
+  menu.hidden = !open;
+  if (!open && restoreFocus) trigger.focus();
+}
+
+function setResidentServicesOpen(open) {
+  const trigger = document.getElementById("residentServicesToggle");
+  const menu = document.getElementById("residentServicesMenu");
+  if (!trigger || !menu) return;
+  trigger.setAttribute("aria-expanded", String(open));
+  menu.hidden = !open;
+}
+
 function syncMobileNavigation() {
   const sidebar = document.getElementById("sidebar");
   if (!window.matchMedia("(max-width: 840px)").matches || !sidebar.classList.contains("open")) {
@@ -2704,7 +3435,21 @@ function syncMobileNavigation() {
 function setPage(page, { historyMode = "push" } = {}) {
   const allowedPages = allowedWorkspacePages();
   if (!allowedPages.includes(page)) return;
+  setWorkspaceMenuOpen(false);
+  document.querySelectorAll("[data-workspace-page]").forEach(button => {
+    if (button.dataset.workspacePage === page) button.setAttribute("aria-current", "true");
+    else button.removeAttribute("aria-current");
+  });
+  document.querySelectorAll("[data-workspace-property]").forEach(button => {
+    if (page === "Properties" && button.dataset.workspaceProperty === state.selectedPropertyId) button.setAttribute("aria-current", "true");
+    else button.removeAttribute("aria-current");
+  });
+  const allPropertiesButton = document.querySelector("[data-workspace-all-properties]");
+  if (allPropertiesButton && page === "Properties" && !state.selectedPropertyId) allPropertiesButton.setAttribute("aria-current", "true");
+  else allPropertiesButton?.removeAttribute("aria-current");
   state.page = page;
+  const isServicePage = residentServicePages.includes(page);
+  setResidentServicesOpen(isServicePage);
   setBreadcrumb(null);
   if (page !== "Find a PG") state.publicProperty = null;
   if (historyMode !== "none") {
@@ -2719,8 +3464,11 @@ function setPage(page, { historyMode = "push" } = {}) {
     }
     history[historyMode === "replace" ? "replaceState" : "pushState"]({ page }, "", `${url.pathname}${url.search}${url.hash}`);
   }
-  document.querySelectorAll("[data-page]").forEach(button => {
-    button.classList.toggle("active", button.dataset.page === page);
+  document.querySelectorAll(".nav-link, .mobile-nav-link").forEach(button => {
+    const current = button.dataset.page === page;
+    button.classList.toggle("active", current);
+    if (current) button.setAttribute("aria-current", "page");
+    else button.removeAttribute("aria-current");
   });
   document.getElementById("breadcrumbCurrent").textContent = page;
   const content = document.getElementById("pageContent");
@@ -2744,7 +3492,9 @@ function setPage(page, { historyMode = "push" } = {}) {
       ? `<div class="owner-review-banner">Your owner account is awaiting platform review. You can prepare private PG drafts; publishing and staff invitations are available after approval.</div>`
       : "";
     content.innerHTML = `<section class="page-heading"><div><p class="eyebrow"><span class="live-dot"></span> ${escapeHtml(organizationName.toUpperCase())}</p><h1>${escapeHtml(title)}</h1><p class="heading-subtitle">${escapeHtml(description)}</p></div>${primaryAction}</section>${pendingBanner}<div id="moduleContent"><section class="module-view loading-view"><h2>Loading ${escapeHtml(title.toLowerCase())}…</h2></section></div>`;
-    renderModule(page).catch(error => {
+    renderModule(page).then(() => {
+      if (state.page === page) decorateDashboardSections(document.getElementById("moduleContent"));
+    }).catch(error => {
       showModuleError(page, error);
     });
     const primaryButton = document.getElementById("modulePrimaryAction");
@@ -2756,9 +3506,12 @@ function setPage(page, { historyMode = "push" } = {}) {
         form?.scrollIntoView({ behavior: "smooth", block: "center" });
         form?.querySelector("select")?.focus();
       }
+      decoratePageTitle(content, page);
+      if (page === "Overview") decorateDashboardSections(content);
     });
   }
   document.querySelectorAll(".nav-link").forEach(button => button.classList.toggle("active", button.dataset.page === page));
+  document.getElementById("residentServicesToggle")?.classList.toggle("active", isServicePage);
   document.querySelectorAll(".mobile-nav-link").forEach(button => button.classList.toggle("active", button.dataset.page === page));
   if (page !== "Find a PG") setBreadcrumb(null);
   setMobileNavigationOpen(false, { restoreFocus: document.getElementById("sidebar").classList.contains("open") });
@@ -2804,8 +3557,17 @@ function bindDashboardActions() {
   document.getElementById("addPropertyButton").addEventListener("click", () => document.getElementById("createPropertyModal").showModal());
 }
 
+function syncReportingMonthControl(month) {
+  const picker = document.getElementById("globalMonthPicker");
+  const label = document.getElementById("globalMonthLabel");
+  if (!month) return;
+  if (picker) picker.value = month;
+  if (label) label.textContent = new Date(`${month}-01T12:00:00`).toLocaleDateString("en-IN", { month: "short", year: "numeric" });
+}
+
 function configureWorkspace() {
   const role = state.user.role;
+  document.body.dataset.workspaceRole = role;
   const allowedPages = allowedWorkspacePages();
   const staffNavigation = document.querySelector('.nav-link[data-page="Staff workspace"]');
   if (staffNavigation) {
@@ -2813,11 +3575,28 @@ function configureWorkspace() {
     hydrateLucideIcons(staffNavigation);
   }
   document.querySelectorAll(".nav-link, .mobile-nav-link").forEach(button => {
-    const hidden = !allowedPages.includes(button.dataset.page);
+    const hidden = button.id === "residentServicesToggle"
+      ? role !== "resident"
+      : !allowedPages.includes(button.dataset.page);
     button.hidden = hidden;
     button.classList.toggle("hidden", hidden);
   });
-  document.querySelectorAll(".primary-nav .nav-label").forEach(label => { label.hidden = role !== "owner"; });
+  const navLabels = document.querySelectorAll(".primary-nav .nav-label");
+  const sectionLabels = {
+    owner: ["PROPERTY MANAGEMENT", "GROWTH & INSIGHTS", "OTHER TOOLS"],
+    resident: ["", "", "YOUR STAY"],
+    staff: ["", "", "TEAM TASKS"],
+    admin: ["", "", "PLATFORM TOOLS"]
+  }[role] || [];
+  const navGroups = [
+    ["Overview", "Properties", "Residents", "Bookings & leads", "Payments", "Operations", "Rates & notices"],
+    ["Growth centre", "Analytics"],
+    ["Find a PG", "Resident app", "Staff workspace", "Platform admin"]
+  ];
+  navLabels.forEach((label, index) => {
+    label.textContent = sectionLabels[index] || "";
+    label.hidden = !sectionLabels[index] || !navGroups[index].some(page => allowedPages.includes(page));
+  });
   const datePicker = document.querySelector(".date-picker");
   datePicker.hidden = role !== "owner";
   datePicker.classList.toggle("hidden", role !== "owner");
@@ -2838,6 +3617,38 @@ function configureWorkspace() {
     ? `${state.properties.length} ${state.properties.length === 1 ? "property" : "properties"}`
     : `${role[0].toUpperCase()}${role.slice(1)} workspace`;
   document.querySelector(".workspace-avatar").textContent = workspaceName.split(/\s+/).slice(0, 2).map(part => part[0]).join("").toUpperCase();
+  document.getElementById("workspaceMenuTitle").textContent = workspaceName;
+  document.getElementById("workspaceMenuDescription").textContent = role === "owner"
+    ? `${state.properties.length} ${state.properties.length === 1 ? "property" : "properties"} · Owner workspace`
+    : `${role[0].toUpperCase()}${role.slice(1)} workspace`;
+  const workspaceMenuOptions = document.getElementById("workspaceMenuOptions");
+  if (role === "owner") {
+    workspaceMenuOptions.innerHTML = `
+      <p class="workspace-menu-section-title">SWITCH PROPERTY</p>
+      ${state.properties.length ? state.properties.map(property => `<button type="button" data-workspace-property="${escapeHtml(property.id)}" ${property.id === state.selectedPropertyId ? 'aria-current="true"' : ""}>
+        ${iconMarkup("building", 16)}<span><strong>${escapeHtml(property.name)}</strong><small>${escapeHtml(property.location)}, ${escapeHtml(property.city)}</small></span>
+      </button>`).join("") : `<p class="workspace-menu-empty">Add a property to make it available here.</p>`}
+      <button type="button" class="workspace-menu-all" data-workspace-all-properties>${iconMarkup("arrow-right", 16)}<span><strong>Browse all properties</strong><small>Open your property portfolio</small></span></button>`;
+  } else {
+    const shortcutPages = role === "resident" ? ["Find a PG", "Resident app"]
+      : role === "staff" ? ["Staff workspace"]
+        : ["Platform admin"];
+    workspaceMenuOptions.innerHTML = shortcutPages.filter(page => allowedPages.includes(page)).map(page => `
+      <button type="button" data-workspace-page="${escapeHtml(page)}" ${state.page === page ? 'aria-current="true"' : ""}>
+        ${iconMarkup(page === "Find a PG" ? "search" : page === "Resident app" ? "heart" : page === "Staff workspace" ? "clipboard" : "shield", 16)}
+        <span><strong>${escapeHtml(page === "Staff workspace" ? "My task queue" : page === "Resident app" ? "My Stay" : page)}</strong><small>${escapeHtml(pageDescriptions[page]?.[1] || "")}</small></span>
+      </button>`).join("");
+  }
+  const helpGuidePages = role === "owner"
+    ? ["Properties", "Bookings & leads", "Payments", "Operations"]
+    : role === "resident" ? ["Find a PG", "Resident app"]
+      : role === "staff" ? ["Staff workspace"]
+        : ["Platform admin"];
+  document.getElementById("helpGuideLinks").innerHTML = helpGuidePages.filter(page => allowedPages.includes(page)).map(page => `
+    <button type="button" data-help-page="${escapeHtml(page)}">
+      ${iconMarkup(page === "Properties" ? "building" : page === "Bookings & leads" ? "arrow-up-right" : page === "Payments" ? "wallet" : page === "Operations" ? "clipboard" : page === "Find a PG" ? "search" : page === "Resident app" ? "heart" : page === "Staff workspace" ? "users" : "shield", 16)}
+      <span><strong>${escapeHtml(page === "Staff workspace" ? "My task queue" : page === "Resident app" ? "My Stay" : page)}</strong><small>${escapeHtml(pageDescriptions[page]?.[1] || "")}</small></span>${iconMarkup("arrow-right", 15)}
+    </button>`).join("");
   const propertyCount = document.querySelector('[data-page="Properties"] .nav-count');
   if (propertyCount) propertyCount.textContent = String(state.properties.length);
   const operationsCount = document.querySelector('[data-page="Operations"] .alert-count');
@@ -2853,9 +3664,7 @@ function configureWorkspace() {
     leadDot.hidden = !hasOpenLeads;
     leadDot.classList.toggle("hidden", !hasOpenLeads);
   }
-  const currentMonth = new Date().toLocaleDateString("en-IN", { month: "short", year: "numeric" });
-  const currentMonthLabel = datePicker.querySelector("span:nth-child(2)");
-  if (currentMonthLabel) currentMonthLabel.textContent = currentMonth;
+  syncReportingMonthControl(state.dashboard?.filters?.month || new Date().toISOString().slice(0, 7));
   const initials = state.user.fullName.split(/\s+/).slice(0, 2).map(part => part[0]).join("").toUpperCase();
   document.querySelector(".profile-avatar").textContent = initials;
   document.querySelector(".avatar-small").textContent = initials;
@@ -2929,7 +3738,7 @@ function bindAppEvents() {
       document.getElementById("serviceRequestModal").close();
       form.reset();
       showToast("Your request has been sent to the property team.");
-      if (state.page === "Resident app") await renderResidentPortal(document.getElementById("moduleContent"));
+      if (["Resident app", "Maintenance"].includes(state.page)) await renderResidentPortal(document.getElementById("moduleContent"), state.page);
     } catch (error) {
       showToast(error.message);
     } finally {
@@ -3037,9 +3846,21 @@ function bindAppEvents() {
     }
   });
   document.querySelectorAll(".nav-link, .mobile-nav-link").forEach(button => {
+    if (button.id === "residentServicesToggle") return;
     button.addEventListener("click", () => setPage(button.dataset.page));
   });
+  document.getElementById("residentServicesToggle").addEventListener("click", event => {
+    const open = event.currentTarget.getAttribute("aria-expanded") !== "true";
+    setResidentServicesOpen(open);
+  });
   document.getElementById("pageContent").addEventListener("click", event => {
+    const attentionToggle = event.target.closest("#taskCardToggle");
+    if (attentionToggle) {
+      const expanded = attentionToggle.getAttribute("aria-expanded") !== "true";
+      attentionToggle.setAttribute("aria-expanded", String(expanded));
+      document.getElementById(attentionToggle.getAttribute("aria-controls")).hidden = !expanded;
+      return;
+    }
     const target = event.target.closest("[data-page]");
     if (target) setPage(target.dataset.page);
   });
@@ -3052,15 +3873,105 @@ function bindAppEvents() {
   document.getElementById("sidebarScrim").addEventListener("click", () => {
     setMobileNavigationOpen(false, { restoreFocus: true });
   });
-  document.addEventListener("keydown", event => {
-    if (event.key === "Escape" && document.getElementById("sidebar").classList.contains("open")) {
-      setMobileNavigationOpen(false, { restoreFocus: true });
+  document.getElementById("workspaceSwitcher").addEventListener("click", event => {
+    const open = event.currentTarget.getAttribute("aria-expanded") !== "true";
+    setWorkspaceMenuOpen(open);
+  });
+  document.getElementById("workspaceMenuOptions").addEventListener("click", event => {
+    const propertyButton = event.target.closest("[data-workspace-property]");
+    const pageButton = event.target.closest("[data-workspace-page]");
+    const allPropertiesButton = event.target.closest("[data-workspace-all-properties]");
+    if (!propertyButton && !pageButton && !allPropertiesButton) return;
+    setWorkspaceMenuOpen(false, { restoreFocus: true });
+    if (propertyButton) {
+      state.selectedPropertyId = propertyButton.dataset.workspaceProperty;
+      state.selectedRoomId = null;
+      const url = new URL(window.location.href);
+      url.searchParams.delete("propertySearch");
+      url.searchParams.delete("propertyStatus");
+      history.replaceState(history.state, "", `${url.pathname}${url.search}${url.hash}`);
+      setPage("Properties");
+    } else if (allPropertiesButton) {
+      state.selectedPropertyId = null;
+      state.selectedRoomId = null;
+      const url = new URL(window.location.href);
+      url.searchParams.delete("propertySearch");
+      url.searchParams.delete("propertyStatus");
+      url.searchParams.delete("property");
+      history.replaceState(history.state, "", `${url.pathname}${url.search}${url.hash}`);
+      setPage("Properties");
+    } else {
+      setPage(pageButton.dataset.workspacePage);
     }
   });
-  document.getElementById("helpButton").addEventListener("click", () => showToast("Our onboarding team is here to help."));
+  document.getElementById("helpGuideLinks").addEventListener("click", event => {
+    const button = event.target.closest("[data-help-page]");
+    if (!button) return;
+    document.getElementById("helpDialog").close();
+    setPage(button.dataset.helpPage);
+  });
+  document.addEventListener("click", event => {
+    if (!document.getElementById("workspaceSelector").contains(event.target)) setWorkspaceMenuOpen(false);
+    const servicesToggle = document.getElementById("residentServicesToggle");
+    if (!servicesToggle.contains(event.target) && !document.getElementById("residentServicesMenu").contains(event.target)) {
+      setResidentServicesOpen(false);
+    }
+  });
+  document.addEventListener("keydown", event => {
+    if (event.key === "Escape") {
+      if (document.getElementById("residentServicesToggle").getAttribute("aria-expanded") === "true") {
+        setResidentServicesOpen(false);
+        document.getElementById("residentServicesToggle").focus();
+      }
+      if (document.getElementById("workspaceSwitcher").getAttribute("aria-expanded") === "true") {
+        setWorkspaceMenuOpen(false, { restoreFocus: true });
+      }
+      if (document.getElementById("sidebar").classList.contains("open")) {
+        setMobileNavigationOpen(false, { restoreFocus: true });
+      }
+    }
+  });
+  document.getElementById("helpButton").addEventListener("click", () => {
+    setMobileNavigationOpen(false);
+    document.getElementById("helpDialog").showModal();
+  });
   const openAccount = () => document.getElementById("accountDialog").showModal();
   document.getElementById("profileButton").addEventListener("click", openAccount);
   document.getElementById("accountButton").addEventListener("click", openAccount);
+  document.getElementById("globalMonthPicker").addEventListener("change", async event => {
+    const month = event.currentTarget.value;
+    if (!month) return;
+    const previousMonth = state.dashboard?.filters?.month || new Date().toISOString().slice(0, 7);
+    const dashboardParams = new URLSearchParams(window.location.search);
+    dashboardParams.set("month", month);
+    dashboardParams.set("year", month.slice(0, 4));
+    const query = new URLSearchParams();
+    ["month", "year", "from", "to", "propertyId"].forEach(key => {
+      if (dashboardParams.has(key)) query.set(key, dashboardParams.get(key));
+    });
+    try {
+      const dashboard = await api(`/api/dashboard?${query}`);
+      state.dashboard = dashboard;
+      const currentUrl = new URL(window.location.href);
+      for (const key of ["month", "year", "from", "to", "propertyId"]) currentUrl.searchParams.delete(key);
+      query.forEach((value, key) => currentUrl.searchParams.set(key, value));
+      history.replaceState({ page: state.page }, "", `${currentUrl.pathname}${currentUrl.search}${currentUrl.hash}`);
+      syncReportingMonthControl(dashboard.filters.month);
+      if (state.page === "Overview") renderDashboard();
+      else if (state.page === "Analytics") await renderAnalytics(document.getElementById("moduleContent"), dashboard);
+      else if (state.page === "Residents") await renderResidentsPage(document.getElementById("moduleContent"));
+    } catch (error) {
+      syncReportingMonthControl(previousMonth);
+      showToast(error.message, "error");
+    }
+  });
+  document.getElementById("collectionPeriod").addEventListener("change", () => {
+    const dashboard = state.dashboard;
+    if (!dashboard) return;
+    const period = Number(document.getElementById("collectionPeriod").value);
+    const start = Math.max(0, dashboard.collection.length - period);
+    renderChart(dashboard.collection.slice(start), dashboard.collectionLabels.slice(start));
+  });
   document.getElementById("changePasswordButton").addEventListener("click", () => {
     document.getElementById("accountDialog").close();
     document.getElementById("changePasswordDialog").showModal();

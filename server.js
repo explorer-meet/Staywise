@@ -17,6 +17,22 @@ const MIME_TYPES = {
 };
 const LEAD_STATUSES = ["New enquiry", "Follow-up", "Visit scheduled", "Booking", "Lost"];
 const RATE_IDS = ["day-with-food", "day-without-food", "month-with-food", "month-without-food"];
+function rateVariants(sharingTypes) {
+  return [...new Set(sharingTypes)].sort((a, b) => a - b).flatMap(sharingType => RATE_IDS.map(baseId => ({
+    id: sharingType === 1 ? baseId : `${sharingType}-${baseId}`,
+    sharingType,
+    baseId,
+    period: baseId.startsWith("day-") ? "day" : "month",
+    foodIncluded: baseId.endsWith("with-food")
+  })));
+}
+
+function propertyPricingSharingTypes(property) {
+  const sharingTypes = property.roomInventoryConfigured
+    ? property.sharingTypes
+    : [...new Set(property.rates.map(rate => rate.sharingType))].sort((a, b) => a - b);
+  return sharingTypes.filter(sharingType => sharingType !== 4);
+}
 const localInvitationEmails = new Map();
 const localPasswordResetPreviews = new Map();
 const localEmailPreviewEnabled = process.env.NODE_ENV !== "production";
@@ -100,23 +116,26 @@ function serviceRequestView(ticket, data) {
   };
 }
 
-function validateRatePlans(rates) {
-  if (!Array.isArray(rates) || rates.length !== RATE_IDS.length) {
-    return "Provide all four day/month and with/without food rate options.";
+function validateRatePlans(rates, sharingTypes) {
+  const variants = rateVariants(sharingTypes);
+  if (!variants.length) return "Add room beds in Properties before configuring sharing-wise prices.";
+  if (!Array.isArray(rates) || rates.length !== variants.length) {
+    return "Provide prices for all meal and stay options across the configured room-sharing types.";
   }
   const ids = new Set();
   for (const rate of rates) {
-    if (!rate || !RATE_IDS.includes(rate.id) || ids.has(rate.id)) return "Rate option identifiers are invalid or duplicated.";
+    const variant = variants.find(option => option.id === rate?.id);
+    if (!variant || ids.has(rate.id) || rate.sharingType !== variant.sharingType) return "Rate option identifiers are invalid or duplicated.";
     ids.add(rate.id);
     if (typeof rate.enabled !== "boolean") return `Set whether ${rate.id} is available.`;
     if (!Number.isSafeInteger(rate.price) || rate.price < 0 || rate.price > 1000000 || (rate.enabled && rate.price < 1)) return `Enter a valid price for ${rate.id} (₹1–₹10,00,000 when available).`;
     if (!Number.isSafeInteger(rate.deposit) || rate.deposit < 0 || rate.deposit > 500000) return `Enter a valid deposit for ${rate.id} (₹0–₹5,00,000).`;
     if (!Number.isInteger(rate.minimumStay) || rate.minimumStay < 1 || rate.minimumStay > 365) return `Minimum stay for ${rate.id} must be 1–365 days/months.`;
-    if (rate.foodIncluded !== rate.id.includes("with-food")) return `Food inclusion does not match ${rate.id}.`;
-    if (rate.period !== (rate.id.startsWith("day-") ? "day" : "month")) return `Billing period does not match ${rate.id}.`;
+    if (rate.foodIncluded !== variant.foodIncluded) return `Food inclusion does not match ${rate.id}.`;
+    if (rate.period !== variant.period) return `Billing period does not match ${rate.id}.`;
     if (rate.enabled && rate.foodIncluded && !cleanText(rate.foodDetails, 200)) return `Describe the included meals for ${rate.id}.`;
   }
-  if (ids.size !== RATE_IDS.length) return "All four rate options must be present.";
+  if (ids.size !== variants.length) return "All configured sharing, stay and meal options must be present.";
   if (!rates.some(rate => rate.enabled)) return "At least one rate option must be available.";
   return null;
 }
@@ -138,6 +157,7 @@ function validNotice(body, partial = false) {
 }
 
 function publicProperty(property, data) {
+  const sharingTypes = propertyPricingSharingTypes(property);
   return {
     id: property.id,
     slug: property.slug,
@@ -149,7 +169,8 @@ function publicProperty(property, data) {
     image: property.image,
     amenities: property.amenities,
     houseRules: property.houseRules,
-    rates: property.rates.filter(rate => rate.enabled),
+    sharingTypes,
+    rates: property.rates.filter(rate => rate.enabled && sharingTypes.includes(rate.sharingType)),
     notices: data.notices
       .filter(notice => notice.propertyId === property.id && notice.status === "published" && ["all-residents", "prospective-residents"].includes(notice.audience))
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
@@ -813,7 +834,8 @@ async function handleApi(request, response, url) {
 
   if (user.role === "owner" && user.status === "pending_review") {
     const draftPaths = pathname === "/api/dashboard" || pathname === "/api/properties" ||
-      /^\/api\/properties\/[a-z0-9-]+(?:\/pricing|\/notices)?$/i.test(pathname) ||
+      /^\/api\/properties\/[a-z0-9-]+(?:\/(?:pricing|notices|rooms(?:\/[0-9a-f-]+\/beds)?))?$/i.test(pathname) ||
+      /^\/api\/property-(?:rooms|beds)\/[0-9a-f-]+$/i.test(pathname) ||
       /^\/api\/notices\/[0-9a-f-]+$/i.test(pathname);
     if (!draftPaths) return sendJson(response, 403, { error: "Your owner account is awaiting platform review. You can prepare private PG drafts until approved." });
   }
@@ -1282,6 +1304,72 @@ async function handleApi(request, response, url) {
   }
 
   if (method === "GET" && pathname === "/api/properties") return sendJson(response, 200, data.properties);
+  const propertyRoomsMatch = pathname.match(/^\/api\/properties\/([a-z0-9-]+)\/rooms$/i);
+  const roomBedsMatch = pathname.match(/^\/api\/properties\/([a-z0-9-]+)\/rooms\/([0-9a-f-]+)\/beds$/i);
+  const roomInventoryMatch = pathname.match(/^\/api\/property-rooms\/([0-9a-f-]+)$/i);
+  const bedInventoryMatch = pathname.match(/^\/api\/property-beds\/([0-9a-f-]+)$/i);
+  if (user.role === "owner" && method === "GET" && propertyRoomsMatch) {
+    const rooms = await database.listOwnerPropertyRooms(propertyRoomsMatch[1], user.organizationId);
+    if (!rooms) return sendJson(response, 404, { error: "Property not found in your portfolio." });
+    return sendJson(response, 200, rooms);
+  }
+  if (user.role === "owner" && method === "POST" && propertyRoomsMatch) {
+    const body = await readBody(request);
+    const name = cleanText(body.name, 40);
+    if (!name) return sendJson(response, 400, { error: "Enter a room name (maximum 40 characters)." });
+    try {
+      const created = await database.createOwnerPropertyRoom({
+        id: randomUUID(), propertyId: propertyRoomsMatch[1], organizationId: user.organizationId, name
+      });
+      if (!created) return sendJson(response, 404, { error: "Property not found in your portfolio." });
+    } catch (error) {
+      if (error.code === "ER_DUP_ENTRY") return sendJson(response, 409, { error: "A room with that name already exists in this property." });
+      throw error;
+    }
+    return sendJson(response, 201, { created: true });
+  }
+  if (user.role === "owner" && method === "POST" && roomBedsMatch) {
+    const body = await readBody(request);
+    if (!Array.isArray(body.beds) || body.beds.length < 1 || body.beds.length > 100) {
+      return sendJson(response, 400, { error: "Add between 1 and 100 bed labels." });
+    }
+    const beds = body.beds.map(label => cleanText(label, 40));
+    if (beds.some(label => !label) || new Set(beds.map(label => label.toLocaleLowerCase())).size !== beds.length) {
+      return sendJson(response, 400, { error: "Bed labels must be non-empty and unique." });
+    }
+    try {
+      const created = await database.addOwnerRoomBeds({
+        roomId: roomBedsMatch[2], propertyId: roomBedsMatch[1], organizationId: user.organizationId,
+        beds: beds.map(label => ({ id: randomUUID(), label }))
+      });
+      if (!created) return sendJson(response, 404, { error: "Room not found in this property." });
+    } catch (error) {
+      if (error.code === "ER_DUP_ENTRY") return sendJson(response, 409, { error: "A bed with one of those labels already exists in this room." });
+      throw error;
+    }
+    return sendJson(response, 201, { created: beds.length });
+  }
+  if (user.role === "owner" && roomInventoryMatch && method === "DELETE") {
+    const deleted = await database.deleteOwnerPropertyRoom(roomInventoryMatch[1], user.organizationId);
+    if (!deleted) return sendJson(response, 404, { error: "Room not found in your portfolio." });
+    return sendJson(response, 200, { deleted: true });
+  }
+  if (user.role === "owner" && bedInventoryMatch && method === "PATCH") {
+    const body = await readBody(request);
+    if (!["available", "reserved", "maintenance"].includes(body.status)) {
+      return sendJson(response, 400, { error: "Bed status must be available, reserved or maintenance." });
+    }
+    const updated = await database.setOwnerRoomBedStatus({
+      bedId: bedInventoryMatch[1], organizationId: user.organizationId, status: body.status
+    });
+    if (!updated) return sendJson(response, 404, { error: "Bed not found in your portfolio." });
+    return sendJson(response, 200, { updated: true });
+  }
+  if (user.role === "owner" && bedInventoryMatch && method === "DELETE") {
+    const deleted = await database.deleteOwnerRoomBed(bedInventoryMatch[1], user.organizationId);
+    if (!deleted) return sendJson(response, 404, { error: "Bed not found in your portfolio." });
+    return sendJson(response, 200, { deleted: true });
+  }
   if (method === "POST" && pathname === "/api/properties") {
     const body = await readBody(request);
     const name = cleanText(body.name, 100);
@@ -1312,12 +1400,9 @@ async function handleApi(request, response, url) {
       published: body.published === true,
       amenities: [],
       houseRules: [],
-      rates: [
-        { id: "day-with-food", label: "Day stay", period: "day", foodIncluded: true, enabled: false, price: 0, deposit: 0, minimumStay: 1, foodDetails: "" },
-        { id: "day-without-food", label: "Day stay", period: "day", foodIncluded: false, enabled: false, price: 0, deposit: 0, minimumStay: 1, foodDetails: "" },
-        { id: "month-with-food", label: "Monthly stay", period: "month", foodIncluded: true, enabled: false, price: 0, deposit: 0, minimumStay: 1, foodDetails: "" },
-        { id: "month-without-food", label: "Monthly stay", period: "month", foodIncluded: false, enabled: false, price: 0, deposit: 0, minimumStay: 1, foodDetails: "" }
-      ]
+      roomInventoryConfigured: false,
+      sharingTypes: [],
+      rates: []
     };
     data.properties.push(property);
     await saveBusiness();
@@ -1339,6 +1424,11 @@ async function handleApi(request, response, url) {
     if (body.city !== undefined && (typeof body.city !== "string" || !body.city.trim() || body.city.trim().length > 80)) return sendJson(response, 400, { error: "Property city is required (maximum 80 characters)." });
     if (body.description !== undefined && (typeof body.description !== "string" || body.description.trim().length > 1000)) return sendJson(response, 400, { error: "Description must be at most 1,000 characters." });
     if (body.capacity !== undefined && (!Number.isInteger(body.capacity) || body.capacity < property.occupied || body.capacity > 10000)) return sendJson(response, 400, { error: `Capacity must be between current occupancy (${property.occupied}) and 10,000.` });
+    if (body.capacity !== undefined) {
+      const configuredBeds = await database.getOwnerPropertyConfiguredBedCount(property.id, user.organizationId);
+      if (configuredBeds === null) return sendJson(response, 404, { error: "Property not found in your portfolio." });
+      if (body.capacity < configuredBeds) return sendJson(response, 409, { error: `Capacity cannot be lower than the ${configuredBeds} beds configured in room inventory.` });
+    }
     if (body.published !== undefined && typeof body.published !== "boolean") return sendJson(response, 400, { error: "Published must be true or false." });
     if (body.active !== undefined && typeof body.active !== "boolean") return sendJson(response, 400, { error: "Active must be true or false." });
     if (user.status === "pending_review" && body.published === true) return sendJson(response, 403, { error: "Your owner account must be approved before publishing a PG." });
@@ -1364,24 +1454,40 @@ async function handleApi(request, response, url) {
   if (pricingMatch && ["GET", "PUT"].includes(method)) {
     const property = getProperty(data, pricingMatch[1]);
     if (!property) return sendJson(response, 404, { error: "Property not found." });
-    if (method === "GET") return sendJson(response, 200, { propertyId: property.id, rates: property.rates });
+    const sharingTypes = propertyPricingSharingTypes(property);
+    if (method === "GET") {
+      return sendJson(response, 200, {
+        propertyId: property.id, sharingTypes,
+        rates: property.rates.filter(rate => sharingTypes.includes(rate.sharingType))
+      });
+    }
     if (property.archived) return sendJson(response, 409, { error: "Archived PG listings are read-only." });
     const body = await readBody(request);
-    const error = validateRatePlans(body.rates);
+    const error = validateRatePlans(body.rates, sharingTypes);
     if (error) return sendJson(response, 400, { error });
-    property.rates = body.rates.map(rate => ({
+    const variants = rateVariants(sharingTypes);
+    const updatedRates = body.rates.map(rate => {
+      const variant = variants.find(option => option.id === rate.id);
+      return {
       id: rate.id,
-      label: rate.id.startsWith("day-") ? "Day stay" : "Monthly stay",
-      period: rate.id.startsWith("day-") ? "day" : "month",
-      foodIncluded: rate.id.includes("with-food"),
+      sharingType: variant.sharingType,
+      label: variant.period === "day" ? "Day stay" : "Monthly stay",
+      period: variant.period,
+      foodIncluded: variant.foodIncluded,
       enabled: rate.enabled,
       price: rate.price,
       deposit: rate.deposit,
       minimumStay: rate.minimumStay,
-      foodDetails: rate.id.includes("with-food") ? cleanText(rate.foodDetails, 200) : ""
-    }));
+      foodDetails: variant.foodIncluded ? cleanText(rate.foodDetails, 200) : ""
+      };
+    });
+    const updatedById = new Map(updatedRates.map(rate => [rate.id, rate]));
+    property.rates = [
+      ...property.rates.filter(rate => !updatedById.has(rate.id)),
+      ...updatedRates
+    ];
     await saveBusiness();
-    return sendJson(response, 200, { propertyId: property.id, rates: property.rates });
+    return sendJson(response, 200, { propertyId: property.id, sharingTypes, rates: updatedRates });
   }
 
   const propertyNoticesMatch = pathname.match(/^\/api\/properties\/([a-z0-9-]+)\/notices$/i);
@@ -1709,7 +1815,8 @@ async function handleApi(request, response, url) {
     const property = getProperty(publicData, cleanText(body.propertyId, 100));
     if (!property) return sendJson(response, 404, { error: "PG not found." });
     if (!property.active || !property.published || property.capacity <= property.occupied) return sendJson(response, 409, { error: "This PG is not accepting public stay requests right now." });
-    const rate = property.rates.find(item => item.id === body.rateId && item.enabled);
+    const sharingType = body.sharingType === undefined ? 1 : Number(body.sharingType);
+    const rate = property.rates.find(item => item.id === body.rateId && item.sharingType === sharingType && item.enabled);
     if (!rate) return sendJson(response, 400, { error: "Choose an available stay and food option for this PG." });
     if (!validDate(body.moveIn)) return sendJson(response, 400, { error: "Enter a valid move-in date in YYYY-MM-DD format." });
     if (body.moveIn < new Date().toISOString().slice(0, 10)) return sendJson(response, 400, { error: "Move-in date cannot be in the past." });
@@ -1723,6 +1830,7 @@ async function handleApi(request, response, url) {
       propertyId: property.id,
       property: property.name,
       rateId: rate.id,
+      sharingType: rate.sharingType,
       rateLabel: rate.label,
       foodIncluded: rate.foodIncluded,
       billingPeriod: rate.period,
