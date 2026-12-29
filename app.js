@@ -23,6 +23,24 @@ const state = {
 };
 
 const iconMap = { bed: "bed", wallet: "wallet", spark: "sparkles", door: "door", building: "building", users: "users", chart: "chart" };
+const amenityOptions = [
+  { name: "Wi-Fi", icon: "wifi", aliases: ["wifi", "wi fi"] },
+  { name: "Housekeeping", icon: "sparkles" },
+  { name: "Daily Cleaning", icon: "sparkles" },
+  { name: "Laundry Service", icon: "laundry", aliases: ["laundry"] },
+  { name: "Drinking Water", icon: "droplets" },
+  { name: "Hot Water / Geyser", icon: "shower", aliases: ["hot water", "geyser"] },
+  { name: "Parking", icon: "car" },
+  { name: "CCTV", icon: "camera" },
+  { name: "Security", icon: "shield" },
+  { name: "Power Backup", icon: "zap" },
+  { name: "Air Conditioning", icon: "air-vent", aliases: ["ac", "a/c"] },
+  { name: "Meals", icon: "utensils", aliases: ["food"] },
+  { name: "Kitchen", icon: "cooking" },
+  { name: "Refrigerator", icon: "refrigerator", aliases: ["fridge"] },
+  { name: "TV", icon: "tv", aliases: ["television"] },
+  { name: "Elevator", icon: "arrow-up-down", aliases: ["lift"] }
+];
 const residentServicePages = ["Food", "Laundry", "Visitors", "Emergency SOS"];
 const pageDescriptions = {
   "Properties": ["Your properties", "Manage PG details, rates, visibility and available capacity."],
@@ -30,6 +48,7 @@ const pageDescriptions = {
   "Bookings & leads": ["Bookings & leads", "Review stay applications and follow up on enquiries."],
   "Payments": ["Payments & finance", "Record resident payments and property expenses."],
   "Operations": ["Service requests", "Review resident requests, set priority and assign staff."],
+  "Mess menu": ["Mess menu", "Plan daily meals, weekly menus and special occasion menus for residents."],
   "Growth centre": ["Your growth centre", "Track published listings, available beds and enquiry activity."],
   "Analytics": ["Business insights", "Explore occupancy, payments, expenses and enquiry trends."],
   "Platform admin": ["PG platform control center", "Manage PG owners, listings and platform activity."],
@@ -46,7 +65,7 @@ const pageDescriptions = {
   "Emergency SOS": ["Emergency SOS", "Important emergency guidance for your stay."]
 };
 const workspacePages = {
-  owner: ["Overview", "Properties", "Residents", "Bookings & leads", "Payments", "Operations", "Rates & notices", "Growth centre", "Analytics", "Find a PG", "Staff workspace"],
+  owner: ["Overview", "Properties", "Residents", "Bookings & leads", "Payments", "Operations", "Mess menu", "Rates & notices", "Growth centre", "Analytics", "Find a PG", "Staff workspace"],
   resident: ["Find a PG", "Resident app", "Room details", "Rent & payments", "Maintenance", ...residentServicePages],
   staff: ["Staff workspace"],
   admin: ["Platform admin"]
@@ -722,6 +741,56 @@ function iconMarkup(name, size = 17) {
   return window.lucideIconMarkup(name, size);
 }
 
+function amenityOption(value) {
+  const normalized = value.trim().replace(/^[-•]\s*/, "").toLowerCase();
+  return amenityOptions.find(option => [option.name, ...(option.aliases || [])].some(name => name.toLowerCase() === normalized));
+}
+
+function amenityKey(value) {
+  return (amenityOption(value)?.name || value.trim().replace(/^[-•]\s*/, "")).toLowerCase();
+}
+
+function amenityIcon(name) {
+  const exact = amenityOption(name);
+  if (exact) return exact.icon;
+  const text = name.toLowerCase();
+  const matches = [
+    [/\b(gym|fitness|exercise|workout)\b/, "gym"],
+    [/\b(yoga|meditation)\b/, "heart"],
+    [/\b(music|karaoke)\b/, "music"],
+    [/\b(games?|gaming|recreation)\b/, "games"],
+    [/\b(study|library|books?|reading)\b/, "book"],
+    [/\b(computer|workstation|workspace)\b/, "monitor"],
+    [/\b(garden|terrace|plants?|lawn|rooftop)\b/, "garden"],
+    [/\b(pool|swimming)\b/, "pool"],
+    [/\b(wi[\s-]?fi|internet|broadband)\b/, "wifi"],
+    [/\b(laundry|washing|washer)\b/, "laundry"],
+    [/\b(housekeeping|cleaning|cleaner)\b/, "sparkles"],
+    [/\b(shower|geyser|hot water)\b/, "shower"],
+    [/\b(water|purifier|ro)\b/, "droplets"],
+    [/\b(parking|car|vehicle)\b/, "car"],
+    [/\b(bicycle|bike|cycling)\b/, "bike"],
+    [/\b(cctv|camera|surveillance)\b/, "camera"],
+    [/\b(security|guard|safety)\b/, "shield"],
+    [/\b(power|electricity|generator|inverter)\b/, "zap"],
+    [/\b(ac|air conditioning|air conditioner|air cooler)\b/, "air-vent"],
+    [/\b(fan|ventilation)\b/, "fan"],
+    [/\b(meals?|food|dining|mess)\b/, "utensils"],
+    [/\b(kitchen|cooking|stove)\b/, "cooking"],
+    [/\b(fridge|refrigerator)\b/, "refrigerator"],
+    [/\b(microwave|oven)\b/, "microwave"],
+    [/\b(tea|coffee)\b/, "coffee"],
+    [/\b(tv|television)\b/, "tv"],
+    [/\b(lift|elevator)\b/, "arrow-up-down"],
+    [/\b(bed|mattress)\b/, "bed"]
+  ];
+  return matches.find(([pattern]) => pattern.test(text))?.[1] || "plus";
+}
+
+function renderAmenityList(amenities) {
+  return amenities.map(amenity => `<span>${iconMarkup(amenityIcon(amenity), 14)} ${escapeHtml(amenity)}</span>`).join("");
+}
+
 function dashboardIconForLabel(label) {
   const text = label.toLowerCase();
   if (/resident|tenant|staff|invitation|enquir|booking/.test(text)) return "users";
@@ -764,7 +833,7 @@ function decoratePageTitle(root, page) {
   if (!title || title.parentElement.classList.contains("page-title-row")) return;
   const iconNames = {
     "Overview": "chart", "Properties": "building", "Residents": "users",
-    "Bookings & leads": "users", "Payments": "wallet", "Operations": "clipboard",
+    "Bookings & leads": "users", "Payments": "wallet", "Operations": "clipboard", "Mess menu": "sparkles",
     "Rates & notices": "settings", "Growth centre": "sparkles", "Analytics": "chart",
     "Find a PG": "search", "Resident app": "heart", "Staff workspace": "users",
     "Platform admin": "shield"
@@ -792,7 +861,7 @@ function hydrateLucideIcons(root = document) {
 
 function renderStats(dashboard) {
   const summary = dashboard.summary;
-  const propertyCount = summary.totalProperties ?? dashboard.properties.length;
+  const propertyCount = state.properties.length || summary.totalProperties || dashboard.properties.length;
   const totalBeds = summary.totalBeds ?? 0;
   const occupiedBeds = summary.occupiedBeds ?? 0;
   const availableBeds = summary.availableBeds ?? Math.max(0, totalBeds - occupiedBeds);
@@ -894,8 +963,9 @@ function renderStats(dashboard) {
     </button>`;
 }
 
-function renderChart(values, labels, elementId = "collectionChart") {
+function renderChart(values, labels, elementId = "collectionChart", selectedIndex = -1, seriesColor = "#6caf84", selectedLabel = "") {
   const chart = document.getElementById(elementId);
+  chart.style.setProperty("--chart-color", seriesColor);
   if (!values.length || !values.some(value => value > 0)) {
     const emptyStates = {
       collectionChart: ["No collections yet", "Rent payments recorded in this period will appear here."],
@@ -909,7 +979,7 @@ function renderChart(values, labels, elementId = "collectionChart") {
     chart.classList.add("chart-empty");
     chart.setAttribute("role", "status");
     chart.setAttribute("aria-label", `${title}. ${description}`);
-    chart.innerHTML = `<div class="chart-empty-state"><span class="chart-empty-icon" aria-hidden="true">${iconMarkup("chart", 20)}</span><span class="chart-empty-copy"><strong>${escapeHtml(title)}</strong><small>${escapeHtml(description)}</small></span></div>`;
+    chart.innerHTML = `<div class="chart-empty-state"><span class="chart-empty-icon" aria-hidden="true">${iconMarkup("chart", 20)}</span><span class="chart-empty-copy"><strong>${escapeHtml(title)}</strong><small>${escapeHtml(description)}</small></span>${selectedLabel ? `<span class="chart-selected-period" style="--chart-color:${seriesColor}">${escapeHtml(selectedLabel)}</span>` : ""}</div>`;
     return;
   }
   chart.classList.remove("chart-empty");
@@ -930,19 +1000,28 @@ function renderChart(values, labels, elementId = "collectionChart") {
   }));
   const pathData = points.map((point, index) => `${index ? "L" : "M"}${point.x},${point.y}`).join(" ");
   const area = `${pathData} L${points[points.length - 1].x},${top + plotHeight} L${points[0].x},${top + plotHeight} Z`;
+  const gradientId = `${elementId}Fill`;
   const lines = [0, 1, 2].map(index => {
     const y = top + (plotHeight * index) / 2;
     return `<line class="chart-grid-line" x1="${left}" y1="${y}" x2="${width - right}" y2="${y}"/>`;
   }).join("");
   const labelNodes = labels.map((label, index) => {
     const x = labels.length === 1 ? left + plotWidth / 2 : left + (plotWidth * index) / (labels.length - 1);
-    return `<text class="chart-label" x="${x}" y="${height - 3}" text-anchor="middle">${escapeHtml(label)}</text>`;
+    return index === selectedIndex
+      ? `<rect class="chart-label-highlight" x="${x - 14}" y="${height - 16}" width="28" height="17" rx="8"/><text class="chart-label chart-label-selected" x="${x}" y="${height - 4}" text-anchor="middle">${escapeHtml(label)}</text>`
+      : `<text class="chart-label" x="${x}" y="${height - 3}" text-anchor="middle">${escapeHtml(label)}</text>`;
   }).join("");
+  const selectedPoint = points[selectedIndex];
+  const selectedGuide = selectedPoint
+    ? `<line class="chart-selected-guide" x1="${selectedPoint.x}" y1="${top}" x2="${selectedPoint.x}" y2="${top + plotHeight}"/>`
+    : "";
   chart.innerHTML = `
     <svg class="chart-svg" viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" aria-hidden="true">
-      <defs><linearGradient id="chartFill" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stop-color="#6caf84" stop-opacity=".2"/><stop offset="100%" stop-color="#6caf84" stop-opacity="0"/></linearGradient></defs>
-      ${lines}<path class="chart-area" d="${area}"/><path class="chart-line" d="${pathData}"/>
-      ${points.filter((_, index) => index % 2 === 0 || index === points.length - 1).map(point => `<circle class="chart-point" cx="${point.x}" cy="${point.y}" r="3"/>`).join("")}
+      <defs><linearGradient id="${gradientId}" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stop-color="${seriesColor}" stop-opacity=".2"/><stop offset="100%" stop-color="${seriesColor}" stop-opacity="0"/></linearGradient></defs>
+      ${lines}<path class="chart-area" style="fill:url(#${gradientId})" d="${area}"/>${selectedGuide}<path class="chart-line" d="${pathData}"/>
+      ${points.map((point, index) => index % 2 === 0 || index === points.length - 1 || index === selectedIndex
+        ? `${index === selectedIndex ? `<circle class="chart-point-halo" cx="${point.x}" cy="${point.y}" r="8"/>` : ""}<circle class="chart-point${index === selectedIndex ? " chart-point-selected" : ""}" cx="${point.x}" cy="${point.y}" r="${index === selectedIndex ? 5 : 3}"/>`
+        : "").join("")}
       ${labelNodes}
     </svg>`;
 }
@@ -1032,14 +1111,14 @@ async function renderLeadsInbox(moduleContent) {
   const pipelineStatuses = ["New enquiry", "Follow-up", "Visit scheduled", "Booking", "Lost"];
   moduleContent.innerHTML = `
     <section class="setup-panel inbox-panel">
-      <div class="setup-panel-heading"><div><h2>Enquiries &amp; stay requests</h2><p>Review move-in requests, selected rates and food preferences, then update the follow-up stage.</p></div><span class="setup-icon">${iconMarkup("arrow-up-right", 16)}</span></div>
+      <div class="setup-panel-heading"><div><h2>Enquiries &amp; stay requests</h2><p>Review move-in requests, selected rates and food preferences, then update the follow-up stage.</p></div><span class="setup-icon">${iconMarkup("users", 16)}</span></div>
       <div class="lead-inbox-summary" aria-label="Enquiry summary">
         <article><span>Total enquiries</span><strong>${leads.length}</strong></article>
         <article><span>Need follow-up</span><strong>${followUpCount}</strong></article>
         <article><span>Bookings</span><strong>${bookingCount}</strong></article>
         <article><span>Awaiting review</span><strong>${pendingReviewCount}</strong></article>
       </div>
-      ${leads.length ? `<div class="listing-toolbar"><label>Search enquiries<input id="leadSearch" type="search" placeholder="Name, phone, property or source"></label><label>Property<select id="leadPropertyFilter"><option value="all">All properties</option>${state.properties.map(property => `<option value="${escapeHtml(property.id)}">${escapeHtml(property.name)}</option>`).join("")}</select></label><label>Pipeline status<select id="leadPipelineFilter"><option value="all">All statuses</option>${pipelineStatuses.map(status => `<option value="${escapeHtml(status)}">${escapeHtml(status)}</option>`).join("")}</select></label><span id="leadResultCount" aria-live="polite"></span></div><div class="lead-table-wrap" role="region" aria-label="Enquiry records" tabindex="0"><table class="lead-table inbox-table"><thead><tr><th>PROSPECT</th><th>PROPERTY</th><th>REQUESTED OPTION</th><th>MOVE-IN</th><th>STAY REQUEST</th><th>OWNER REVIEW</th><th>PIPELINE</th></tr></thead><tbody>${leads.map(lead => {
+      ${leads.length ? `<div class="listing-toolbar"><label>Search enquiries<input id="leadSearch" type="search" placeholder="Name, phone, property or source"></label><label>Property<select id="leadPropertyFilter"><option value="all">All properties</option>${state.properties.map(property => `<option value="${escapeHtml(property.id)}">${escapeHtml(property.name)}</option>`).join("")}</select></label><label>Pipeline status<select id="leadPipelineFilter"><option value="all">All statuses</option>${pipelineStatuses.map(status => `<option value="${escapeHtml(status)}">${escapeHtml(status)}</option>`).join("")}</select></label><span id="leadResultCount" aria-live="polite"></span></div><div class="lead-table-wrap inbox-table-wrap" role="region" aria-label="Enquiry records" tabindex="0"><table class="lead-table inbox-table"><thead><tr><th>PROSPECT</th><th>PROPERTY</th><th>REQUESTED OPTION</th><th>MOVE-IN</th><th>STAY REQUEST</th><th>OWNER REVIEW</th><th>PIPELINE</th></tr></thead><tbody>${leads.map(lead => {
         const stay = stayRequests.find(item => item.id === lead.id);
         const option = stay ? `${rateLabel({ id: stay.rateId })} · ${stay.stayLength} ${stay.billingPeriod === "day" ? "day(s)" : "month(s)"} · ${money(stay.pricePerPeriod)} / ${stay.billingPeriod} · est. ${money(stay.estimatedTotal)}` : lead.rateId ? rateLabel({ id: lead.rateId }) : "Not specified";
         const moveIn = validDateForDisplay(lead.moveIn);
@@ -1136,37 +1215,45 @@ function renderDashboardInsights(dashboard) {
   const content = document.getElementById("pageContent");
   content.querySelector("#dashboardInsights")?.remove();
   const filters = dashboard.filters;
-  const years = Array.from(new Set([
-    ...Array.from({ length: 5 }, (_, index) => new Date().getFullYear() - index),
-    Number(filters.year)
-  ])).sort((a, b) => b - a);
   const properties = state.properties || [];
   const monthly = dashboard.analytics.monthly;
+  const selectedMonthLabel = new Date(`${filters.month}-01T00:00:00`).toLocaleDateString("en-IN", { month: "long", year: "numeric" });
+  const monthStartDate = `${filters.month}-01`;
+  const monthEndDate = `${filters.month}-${String(new Date(Number(filters.year), Number(filters.month.slice(5, 7)), 0).getDate()).padStart(2, "0")}`;
+  const isRangeMode = Boolean(filters.from || filters.to);
+  const rangeLabel = isRangeMode
+    ? `${filters.from || `${filters.year}-01-01`} – ${filters.to || `${filters.year}-12-31`}`
+    : selectedMonthLabel;
   const insights = document.createElement("section");
   insights.id = "dashboardInsights";
   insights.className = "dashboard-enhancements";
   insights.innerHTML = `
-    <section class="setup-toolbar dashboard-filter-bar" aria-label="Dashboard filters">
-      <label>Month<input id="dashboardMonth" type="month" value="${escapeHtml(filters.month)}"></label>
-      <label>Year<select id="dashboardYear">${years.map(year => `<option value="${year}" ${year === Number(filters.year) ? "selected" : ""}>${year}</option>`).join("")}</select></label>
-      <label>From date<input id="dashboardFrom" type="date" value="${escapeHtml(filters.from || "")}"></label>
-      <label>To date<input id="dashboardTo" type="date" value="${escapeHtml(filters.to || "")}"></label>
+    <section class="setup-toolbar dashboard-filter-bar${isRangeMode ? " is-range-mode" : ""}" aria-label="Dashboard filters">
+      <div class="dashboard-period-filter">
+        <div class="dashboard-period-modes" role="group" aria-label="Reporting period">
+          <button type="button" data-period-mode="month" aria-pressed="${!isRangeMode}">By month</button>
+          <button type="button" data-period-mode="range" aria-pressed="${isRangeMode}">Date range</button>
+        </div>
+        <label data-month-mode ${isRangeMode ? "hidden" : ""}>Reporting month<input id="dashboardMonth" type="month" value="${escapeHtml(filters.month)}"></label>
+        <div class="dashboard-date-range${isRangeMode ? "" : " hidden"}" data-range-mode>
+          <label>From<input id="dashboardFrom" type="date" value="${escapeHtml(filters.from || monthStartDate)}"></label>
+          <label>To<input id="dashboardTo" type="date" value="${escapeHtml(filters.to || monthEndDate)}"></label>
+        </div>
+      </div>
       <label>Property<select id="dashboardProperty"><option value="">All properties</option>${properties.map(property => `<option value="${escapeHtml(property.id)}" ${String(property.id) === filters.propertyId ? "selected" : ""}>${escapeHtml(property.name)}</option>`).join("")}</select></label>
-      <span class="setup-hint">Figures reflect saved payment, expense, stay and service-request records.</span>
     </section>
     <section class="setup-panel dashboard-analytics-panel">
-      <div class="setup-panel-heading"><div><h2>Financial snapshot</h2><p>Recorded collections and expenses for the selected period. Net rent is not full accounting profit.</p></div><span class="setup-icon">${iconMarkup("chart", 16)}</span></div>
+      <div class="setup-panel-heading"><div><h2>Financial snapshot</h2><p>Recorded collections and expenses for <strong>${escapeHtml(selectedMonthLabel)}</strong>. Net rent is not full accounting profit.</p></div><span class="setup-icon">${iconMarkup("chart", 16)}</span></div>
       <div class="ticket-metrics">
-        <article><span>Paid rent · selected month</span><strong>${money(dashboard.summary.rentCollected)}</strong></article>
-        <article><span>Outstanding rent · selected due month</span><strong>${money(dashboard.summary.outstandingRent)}</strong></article>
-        <article><span>Expenses · selected month</span><strong>${money(dashboard.summary.expenses)}</strong></article>
-        <article><span>Net rent after recorded expenses</span><strong>${money(dashboard.summary.netRentAfterExpenses)}</strong></article>
+        <article><span>Paid rent <small>${escapeHtml(rangeLabel)}</small></span><strong>${money(isRangeMode ? dashboard.summary.rangeRent : dashboard.summary.rentCollected)}</strong></article>
+        <article><span>Outstanding rent <small>Due in ${escapeHtml(selectedMonthLabel)}</small></span><strong>${money(dashboard.summary.outstandingRent)}</strong></article>
+        <article><span>Recorded expenses <small>${escapeHtml(rangeLabel)}</small></span><strong>${money(isRangeMode ? dashboard.summary.rangeExpenses : dashboard.summary.expenses)}</strong></article>
+        <article><span>Net rent after expenses <small>${escapeHtml(rangeLabel)}</small></span><strong>${money(isRangeMode ? dashboard.summary.rangeNetRentAfterExpenses : dashboard.summary.netRentAfterExpenses)}</strong></article>
       </div>
       <div class="setup-columns dashboard-chart-columns">
-        <section><h3>Monthly rent collection</h3><div id="dashboardRentChart" class="chart-wrap" role="img" aria-label="Monthly paid rent collection"></div></section>
-        <section><h3>Monthly recorded expenses</h3><div id="dashboardExpenseChart" class="chart-wrap" role="img" aria-label="Monthly recorded expenses"></div></section>
+        <section><h3>Rent collection trend <small>${escapeHtml(filters.year)} · selected month: ${escapeHtml(selectedMonthLabel)}</small></h3><div id="dashboardRentChart" class="chart-wrap" role="img" aria-label="Monthly paid rent collection"></div></section>
+        <section><h3>Expense trend <small>${escapeHtml(filters.year)} · selected month: ${escapeHtml(selectedMonthLabel)}</small></h3><div id="dashboardExpenseChart" class="chart-wrap" role="img" aria-label="Monthly recorded expenses"></div></section>
       </div>
-      <p class="dashboard-range-summary">Selected date range: ${escapeHtml(filters.from || `${filters.year}-01-01`)} to ${escapeHtml(filters.to || `${filters.year}-12-31`)} · Collected ${money(dashboard.summary.rangeCollections)} total (${money(dashboard.summary.rangeRent)} rent) · Expenses ${money(dashboard.summary.rangeExpenses)} · Net rent after expenses ${money(dashboard.summary.rangeNetRentAfterExpenses)}</p>
     </section>
     <div class="setup-columns dashboard-detail-columns">
       <section class="setup-panel"><div class="setup-panel-heading"><div><h2>Property performance</h2><p>Current occupancy and recorded rent/expense totals for ${escapeHtml(filters.year)}.</p></div></div>
@@ -1190,19 +1277,29 @@ function renderDashboardInsights(dashboard) {
       ${dashboard.analytics.recentTransactions.length ? dashboard.analytics.recentTransactions.map(payment => `<div class="analytics-row"><span><strong>${escapeHtml(payment.resident)} · ${escapeHtml(payment.label)}</strong><small>${escapeHtml(payment.property)} · Room ${escapeHtml(payment.room)} · ${escapeHtml(validDateForDisplay(payment.date))}</small></span><span class="dashboard-property-values"><strong>${money(payment.amount)}</strong><small>${escapeHtml(payment.status)} · ${escapeHtml(payment.type)}</small></span></div>`).join("") : `<div class="empty-state">No transactions recorded in this date range.</div>`}
     </section>`);
   content.insertBefore(insights, content.querySelector("#leadPreview"));
-  renderChart(monthly.map(period => period.rent), monthly.map(period => period.label), "dashboardRentChart");
-  renderChart(monthly.map(period => period.expenses), monthly.map(period => period.label), "dashboardExpenseChart");
+  const selectedMonthIndex = Number(filters.month.slice(5, 7)) - 1;
+  renderChart(monthly.map(period => period.rent), monthly.map(period => period.label), "dashboardRentChart", selectedMonthIndex, "#438b70", selectedMonthLabel);
+  renderChart(monthly.map(period => period.expenses), monthly.map(period => period.label), "dashboardExpenseChart", selectedMonthIndex, "#c97858", selectedMonthLabel);
+  let periodMode = isRangeMode ? "range" : "month";
   const reload = async () => {
-    const monthValue = insights.querySelector("#dashboardMonth").value || filters.month;
-    const yearValue = Number(insights.querySelector("#dashboardYear").value);
-    const selectedMonth = `${yearValue}-${monthValue.slice(5, 7)}`;
+    const from = insights.querySelector("#dashboardFrom")?.value || "";
+    const to = insights.querySelector("#dashboardTo")?.value || "";
+    if (periodMode === "range" && (!from || !to || from > to)) {
+      if (from && to) showToast("The start date must be on or before the end date.", "error");
+      return;
+    }
+    const monthValue = periodMode === "range" ? from.slice(0, 7) : insights.querySelector("#dashboardMonth").value || filters.month;
+    const yearValue = Number(monthValue.slice(0, 4));
+    const selectedMonth = monthValue;
     const query = new URLSearchParams();
     query.set("month", selectedMonth);
     query.set("year", String(yearValue));
-    for (const [key, selector] of [["from", "#dashboardFrom"], ["to", "#dashboardTo"], ["propertyId", "#dashboardProperty"]]) {
-      const value = insights.querySelector(selector).value;
-      if (value) query.set(key, value);
+    if (periodMode === "range") {
+      query.set("from", from);
+      query.set("to", to);
     }
+    const propertyId = insights.querySelector("#dashboardProperty").value;
+    if (propertyId) query.set("propertyId", propertyId);
     try {
       const nextDashboard = await api(`/api/dashboard?${query}`);
       state.dashboard = nextDashboard;
@@ -1215,18 +1312,22 @@ function renderDashboardInsights(dashboard) {
       showToast(error.message, "error");
     }
   };
-  const monthInput = insights.querySelector("#dashboardMonth");
-  const yearSelect = insights.querySelector("#dashboardYear");
-  monthInput.addEventListener("change", () => {
-    if (monthInput.value) yearSelect.value = monthInput.value.slice(0, 4);
+  insights.querySelector("#dashboardMonth")?.addEventListener("change", reload);
+  insights.querySelectorAll("[data-period-mode]").forEach(button => button.addEventListener("click", () => {
+    periodMode = button.dataset.periodMode;
+    insights.querySelector(".dashboard-filter-bar").classList.toggle("is-range-mode", periodMode === "range");
+    insights.querySelectorAll("[data-period-mode]").forEach(modeButton => modeButton.setAttribute("aria-pressed", String(modeButton === button)));
+    insights.querySelector("[data-month-mode]").hidden = periodMode !== "month";
+    insights.querySelector("[data-range-mode]").classList.toggle("hidden", periodMode !== "range");
+    if (periodMode === "range") {
+      insights.querySelector("#dashboardFrom").value = monthStartDate;
+      insights.querySelector("#dashboardTo").value = monthEndDate;
+    }
     reload();
-  });
-  yearSelect.addEventListener("change", () => {
-    const monthNumber = monthInput.value.slice(5, 7) || filters.month.slice(5, 7);
-    monthInput.value = `${yearSelect.value}-${monthNumber}`;
-    reload();
-  });
-  insights.querySelectorAll("#dashboardFrom, #dashboardTo, #dashboardProperty").forEach(control => control.addEventListener("change", reload));
+  }));
+  insights.querySelector("#dashboardFrom")?.addEventListener("change", reload);
+  insights.querySelector("#dashboardTo")?.addEventListener("change", reload);
+  insights.querySelector("#dashboardProperty").addEventListener("change", reload);
 }
 
 function money(amount) {
@@ -1235,11 +1336,12 @@ function money(amount) {
 
 function rateLabel(rate) {
   const id = String(rate.id || "");
-  const baseId = id.replace(/^\d+-/, "");
+  const baseId = id.replace(/^\d+-/, "").replace(/^ac-/, "");
   const period = rate.period ? (rate.period === "day" ? "Daily" : "Monthly") : (baseId.startsWith("day-") ? "Daily" : "Monthly");
   const foodIncluded = rate.foodIncluded === undefined ? baseId.endsWith("with-food") : rate.foodIncluded;
+  const airConditioned = rate.airConditioned === undefined ? /^(?:\d+-)?ac-/.test(id) : rate.airConditioned;
   const sharingType = Number(rate.sharingType || id.match(/^(\d+)-/)?.[1] || 1);
-  return `${period} · ${foodIncluded ? "Meals included" : "Meals not included"} · ${sharingType} sharing`;
+  return `${period} · ${airConditioned ? "AC" : "Non-AC"} · ${foodIncluded ? "Meals included" : "Meals not included"} · ${sharingType} sharing`;
 }
 
 async function renderRatesAndNotices(moduleContent) {
@@ -1251,13 +1353,25 @@ async function renderRatesAndNotices(moduleContent) {
   const selectedId = moduleContent.querySelector("#manageProperty")?.value || state.selectedPropertyId || properties[0].id;
   state.selectedPropertyId = selectedId;
   moduleContent.innerHTML = `
+    <section class="rates-page-hero">
+      <div class="rates-page-hero-copy">
+        <span class="rates-hero-icon">${iconMarkup("sparkles", 19)}</span>
+        <div><p class="eyebrow">YOUR PG, YOUR WAY</p><h2>Make every detail feel right.</h2><p>Set clear prices, share what makes your place special, and keep residents in the loop.</p></div>
+      </div>
+      <div class="rates-page-status"><span class="rates-status-dot"></span><span id="ratesPagePropertyName">Choose a PG</span><strong id="ratesPagePublishStatus">Loading profile</strong></div>
+      <nav class="rates-page-nav" aria-label="Property setup sections">
+        <button type="button" data-rates-section="profile">${iconMarkup("building", 16)} Profile &amp; amenities</button>
+        <button type="button" data-rates-section="pricing">${iconMarkup("wallet", 16)} Stay &amp; pricing</button>
+        <button type="button" data-rates-section="notices">${iconMarkup("clipboard", 16)} Resident notices</button>
+      </nav>
+    </section>
     <section class="setup-toolbar">
-      <label for="manageProperty">Choose a property</label>
+      <span class="setup-toolbar-icon">${iconMarkup("building", 16)}</span><label for="manageProperty">Editing property</label>
       <select id="manageProperty">${properties.map(property => `<option value="${escapeHtml(property.id)}" ${property.id === selectedId ? "selected" : ""}>${escapeHtml(property.name)}</option>`).join("")}</select>
-      <span class="setup-hint">Changes apply only to this PG.</span>
+      <span class="setup-hint">${iconMarkup("info", 13)} Changes apply only to this PG.</span>
     </section>
     <div class="setup-columns">
-      <section class="setup-panel">
+      <section class="setup-panel rates-profile-panel" id="ratesProfile">
         <div class="setup-panel-heading"><div><h2>Property profile</h2><p>Control what future residents see on your PG page.</p></div><span class="setup-icon">${iconMarkup("building", 16)}</span></div>
         <form id="propertySettingsForm" class="settings-form">
           <label>PG name<input name="name" required maxlength="100"></label>
@@ -1265,18 +1379,20 @@ async function renderRatesAndNotices(moduleContent) {
           <label>City<input name="city" required maxlength="80"></label>
           <label>Total beds<input name="capacity" type="number" min="1" max="10000" required></label>
           <label>About this PG<textarea name="description" maxlength="1000" rows="3"></textarea></label>
-          <label>Amenities <small>One per line</small><textarea name="amenities" rows="3"></textarea></label>
+          <fieldset class="amenity-picker"><legend>Amenities</legend><p>Select amenities for this PG. Editing or removing a shared choice changes the list for all owners; other properties keep their selections. PG-only choices affect only this property. Save the profile to apply changes.</p><div class="amenity-options"></div></fieldset>
+          <label>Other amenities <small>One per line, up to 60 characters each. Saved amenities are available to all owners.</small><textarea name="otherAmenities" rows="1" placeholder="Add amenities not listed above"></textarea></label>
+          <button class="button button-secondary add-amenities" type="button">Add to amenities</button>
           <label>House rules <small>One per line</small><textarea name="houseRules" rows="3"></textarea></label>
           <label class="toggle-row"><input name="published" type="checkbox"><span><strong>Publish this PG page</strong><small>Visible to people browsing PGs.</small></span></label>
           <button class="button button-primary" type="submit">Save PG profile</button>
         </form>
       </section>
-      <section class="setup-panel rates-panel">
+      <section class="setup-panel rates-panel" id="ratesPricing">
         <div class="setup-panel-heading"><div><h2>Stay options &amp; pricing</h2><p>Set per-person pricing for daily and monthly stays.</p></div><span class="setup-icon">${iconMarkup("wallet", 16)}</span></div>
         <form id="ratesForm" class="rates-form"></form>
       </section>
     </div>
-    <section class="setup-panel notices-panel">
+    <section class="setup-panel notices-panel" id="ratesNotices">
       <div class="setup-panel-heading"><div><h2>Notices for this PG</h2><p>Publish updates for residents or people considering a stay.</p></div><span class="setup-icon">${iconMarkup("clipboard", 16)}</span></div>
       <form id="noticeForm" class="notice-form">
         <label>Notice title<input name="title" required maxlength="120" placeholder="e.g. Meal plan update"></label>
@@ -1292,6 +1408,11 @@ async function renderRatesAndNotices(moduleContent) {
     </section>`;
 
   const propertySelect = moduleContent.querySelector("#manageProperty");
+  moduleContent.querySelectorAll("[data-rates-section]").forEach(button => button.addEventListener("click", () => {
+    const targets = { profile: "#ratesProfile", pricing: "#ratesPricing", notices: "#ratesNotices" };
+    moduleContent.querySelector(targets[button.dataset.ratesSection])?.scrollIntoView({ behavior: "smooth", block: "start" });
+    moduleContent.querySelectorAll("[data-rates-section]").forEach(item => item.setAttribute("aria-current", item === button ? "true" : "false"));
+  }));
   propertySelect.addEventListener("change", () => {
     state.selectedPropertyId = propertySelect.value;
     renderRatesAndNotices(moduleContent).catch(error => showToast(error.message));
@@ -1299,10 +1420,11 @@ async function renderRatesAndNotices(moduleContent) {
 
   async function loadSelectedProperty() {
     const propertyId = propertySelect.value;
-    const [property, pricing, notices] = await Promise.all([
+    const [property, pricing, notices, catalog] = await Promise.all([
       api(`/api/properties/${encodeURIComponent(propertyId)}`),
       api(`/api/properties/${encodeURIComponent(propertyId)}/pricing`),
-      api(`/api/properties/${encodeURIComponent(propertyId)}/notices`)
+      api(`/api/properties/${encodeURIComponent(propertyId)}/notices`),
+      api("/api/amenities")
     ]);
     const profileForm = moduleContent.querySelector("#propertySettingsForm");
     profileForm.elements.name.value = property.name;
@@ -1310,7 +1432,115 @@ async function renderRatesAndNotices(moduleContent) {
     profileForm.elements.city.value = property.city;
     profileForm.elements.capacity.value = property.capacity;
     profileForm.elements.description.value = property.description;
-    profileForm.elements.amenities.value = property.amenities.join("\n");
+    moduleContent.querySelector("#ratesPagePropertyName").textContent = property.name;
+    const profileStatus = moduleContent.querySelector("#ratesPagePublishStatus");
+    profileStatus.textContent = property.published ? "Published" : "Private draft";
+    profileStatus.classList.toggle("is-published", property.published);
+    const options = catalog.map(name => ({ original: name, initialName: name, name, checked: false, values: [], local: false }));
+    for (const amenity of property.amenities) {
+      const option = options.find(item => item.name.toLowerCase() === amenity.toLowerCase()) ||
+        options.find(item => item.original && amenityKey(item.name) === amenityKey(amenity));
+      if (option) {
+        option.checked = true;
+        option.values.push(amenity);
+      } else {
+        options.push({ original: null, initialName: amenity, name: amenity, checked: true, values: [amenity], local: true });
+      }
+    }
+    const removedOptions = [];
+    const optionList = profileForm.querySelector(".amenity-options");
+    profileForm.elements.otherAmenities.value = "";
+    const renderOptions = () => {
+      optionList.innerHTML = options.map((option, index) => `<div class="amenity-option">
+        <label><input type="checkbox" name="amenity" value="${escapeHtml(option.name)}" ${option.checked ? "checked" : ""}>${iconMarkup(amenityIcon(option.name), 16)}<span>${escapeHtml(option.name)}</span></label>
+        ${option.local ? '<small class="amenity-scope">PG only</small>' : ""}
+        <div class="amenity-actions"><button type="button" data-edit-amenity="${index}" aria-label="Edit ${escapeHtml(option.name)}" title="Edit">${iconMarkup("edit", 14)}</button><button type="button" data-remove-amenity="${index}" aria-label="Remove ${escapeHtml(option.name)}" title="Remove">${iconMarkup("trash", 14)}</button></div>
+      </div>`).join("");
+      optionList.querySelectorAll('input[name="amenity"]').forEach((input, index) => {
+        input.addEventListener("change", () => { options[index].checked = input.checked; });
+      });
+      optionList.querySelectorAll("[data-edit-amenity]").forEach(button => button.addEventListener("click", () => {
+        if (optionList.querySelector(".amenity-name-edit")) {
+          showToast("Save or cancel the amenity name edit first.", "error");
+          return;
+        }
+        const index = Number(button.dataset.editAmenity);
+        const option = options[index];
+        const row = button.closest(".amenity-option");
+        row.innerHTML = `<input class="amenity-name-edit" aria-label="Amenity name" maxlength="60" value="${escapeHtml(option.name)}"><button type="button" class="amenity-edit-save">Save</button><button type="button" class="amenity-edit-cancel">Cancel</button>`;
+        const input = row.querySelector(".amenity-name-edit");
+        const saveEdit = () => {
+          const name = input.value.trim();
+          if (!name || name.length > 60) {
+            showToast("Enter an amenity name of up to 60 characters.", "error");
+            input.focus();
+            return;
+          }
+          if (options.some((item, itemIndex) => itemIndex !== index && item.name.toLowerCase() === name.toLowerCase())) {
+            showToast("An amenity with that name already exists.", "error");
+            input.focus();
+            return;
+          }
+          option.name = name;
+          renderOptions();
+        };
+        row.querySelector(".amenity-edit-save").addEventListener("click", saveEdit);
+        row.querySelector(".amenity-edit-cancel").addEventListener("click", renderOptions);
+        input.addEventListener("keydown", event => {
+          if (event.key === "Enter") { event.preventDefault(); saveEdit(); }
+          if (event.key === "Escape") { event.preventDefault(); renderOptions(); }
+        });
+        input.focus();
+        input.select();
+      }));
+      optionList.querySelectorAll("[data-remove-amenity]").forEach(button => button.addEventListener("click", async () => {
+        if (optionList.querySelector(".amenity-name-edit")) {
+          showToast("Save or cancel the amenity name edit first.", "error");
+          return;
+        }
+        const index = Number(button.dataset.removeAmenity);
+        const option = options[index];
+        if ((option.original || option.local) && !(await confirmAction(option.local
+          ? `Remove "${option.name}" from this PG after you save?`
+          : `Remove "${option.name}" from the shared list? This PG will lose the selection after you save; other properties keep theirs.`, {
+          title: option.local ? "Remove PG amenity" : "Remove shared amenity", confirmLabel: "Remove", destructive: true
+        }))) return;
+        if (option.original) removedOptions.push(option.original);
+        options.splice(index, 1);
+        renderOptions();
+      }));
+    };
+    renderOptions();
+    profileForm.querySelector(".add-amenities").addEventListener("click", () => {
+      if (optionList.querySelector(".amenity-name-edit")) {
+        showToast("Save or cancel the amenity name edit first.", "error");
+        return;
+      }
+      const input = profileForm.elements.otherAmenities;
+      const names = input.value.split(/\r?\n/).map(name => name.trim()).filter(Boolean);
+      if (!names.length) {
+        showToast("Enter an amenity to add.");
+        input.focus();
+        return;
+      }
+      if (names.some(name => name.length > 60)) {
+        showToast("Each amenity must be at most 60 characters.");
+        input.focus();
+        return;
+      }
+      for (const name of names) {
+        const existing = options.find(option => option.name.toLowerCase() === name.toLowerCase());
+        if (existing) {
+          existing.checked = true;
+          existing.local = false;
+        } else {
+          options.push({ original: null, initialName: name, name, checked: true, values: [], local: false });
+        }
+      }
+      input.value = "";
+      renderOptions();
+      showToast("Added to the list. Save the PG profile to share these amenities.");
+    });
     profileForm.elements.houseRules.value = property.houseRules.join("\n");
     profileForm.elements.published.checked = property.published;
     moduleContent.querySelector("#ratesForm").innerHTML = `
@@ -1320,15 +1550,22 @@ async function renderRatesAndNotices(moduleContent) {
         const excluded = periodRates.filter(rate => !rate.foodIncluded);
         return `<section class="stay-pricing-card" aria-labelledby="${period}PricingTitle">
           <header class="stay-pricing-card-heading"><div><p>${period === "day" ? "PER DAY" : "PER MONTH"}</p><h3 id="${period}PricingTitle">${period === "day" ? "Daily Stay" : "Monthly Stay"}</h3></div><span class="pricing-period-icon">${iconMarkup("wallet", 17)}</span></header>
-          <label class="meal-pricing-toggle">
-            <span class="meal-pricing-title">Meals</span>
-            <input type="checkbox" data-meal-toggle="${period}" aria-label="${period === "day" ? "Daily" : "Monthly"} stay meals included">
-            <span class="meal-pricing-switch" aria-hidden="true"></span>
-          </label>
+          <div class="pricing-toggle-row">
+            <label class="meal-pricing-toggle">
+              <span class="meal-pricing-title">Meals</span>
+              <input type="checkbox" data-meal-toggle="${period}" aria-label="${period === "day" ? "Daily" : "Monthly"} stay meals included">
+              <span class="meal-pricing-switch" aria-hidden="true"></span>
+            </label>
+            <label class="meal-pricing-toggle">
+              <span class="meal-pricing-title">AC / Non-AC</span>
+              <input type="checkbox" data-ac-toggle="${period}" aria-label="${period === "day" ? "Daily" : "Monthly"} stay AC rates">
+              <span class="meal-pricing-switch" aria-hidden="true"></span>
+            </label>
+          </div>
           <div class="sharing-price-list">
-            ${[...excluded, ...included].sort((a, b) => a.sharingType - b.sharingType).map(rate => `
-              <div class="sharing-price-row" data-rate-id="${escapeHtml(rate.id)}" data-sharing-type="${rate.sharingType}" data-period="${rate.period}" data-food-included="${rate.foodIncluded}" hidden>
-                <div class="sharing-price-row-heading"><strong>${rate.sharingType} Sharing</strong><label class="rate-toggle"><input name="enabled" type="checkbox" ${rate.enabled ? "checked" : ""}><span>Available</span></label></div>
+            ${[...excluded, ...included].sort((a, b) => a.sharingType - b.sharingType || Number(a.airConditioned) - Number(b.airConditioned)).map(rate => `
+              <div class="sharing-price-row" data-rate-id="${escapeHtml(rate.id)}" data-sharing-type="${rate.sharingType}" data-period="${rate.period}" data-food-included="${rate.foodIncluded}" data-air-conditioned="${Boolean(rate.airConditioned)}" hidden>
+                <div class="sharing-price-row-heading"><strong>${rate.sharingType} Sharing · ${rate.airConditioned ? "AC" : "Non-AC"}</strong><label class="rate-toggle"><input name="enabled" type="checkbox" ${rate.enabled ? "checked" : ""}><span>Available</span></label></div>
                 <label class="sharing-price-input">Price<span class="currency-input sharing-price-currency"><b>₹</b><input name="price" type="number" min="0" max="1000000" step="1" value="${rate.price || ""}" placeholder="0"><small>/ ${period === "day" ? "day" : "month"}</small></span></label>
                 <details class="sharing-price-more"><summary>Deposit, minimum stay &amp; meal details</summary><div class="sharing-price-extra">
                   <label>Security deposit (₹)<input name="deposit" type="number" min="0" max="500000" step="1" required value="${rate.deposit}"></label>
@@ -1339,36 +1576,57 @@ async function renderRatesAndNotices(moduleContent) {
           </div>
         </section>`;
       }).join("")}</div>
-      <div class="rates-save-row"><span>Prices are saved separately for each sharing and meal option.</span><button class="button button-primary" type="submit">Save pricing</button></div>`;
-    moduleContent.querySelectorAll("[data-meal-toggle]").forEach(toggle => {
-      const period = toggle.dataset.mealToggle;
-      const applyMealView = () => {
+      <div class="rates-save-row"><span>Set independent prices for each stay length, AC type, meal plan and sharing.</span><button class="button button-primary" type="submit">Save pricing</button></div>`;
+    ["day", "month"].forEach(period => {
+      const mealToggle = moduleContent.querySelector(`[data-meal-toggle="${period}"]`);
+      const acToggle = moduleContent.querySelector(`[data-ac-toggle="${period}"]`);
+      const applyPricingView = () => {
         const stayLabel = period === "day" ? "Daily" : "Monthly";
-        const mealState = toggle.checked ? "included" : "not included";
-        toggle.setAttribute("aria-label", `${stayLabel} stay meals ${mealState}`);
-        toggle.title = `Meals ${mealState}`;
+        const mealState = mealToggle.checked ? "included" : "not included";
+        const acState = acToggle.checked ? "AC" : "Non-AC";
+        mealToggle.setAttribute("aria-label", `${stayLabel} stay meals ${mealState}`);
+        mealToggle.title = `Meals ${mealState}`;
+        acToggle.setAttribute("aria-label", `${stayLabel} stay ${acState} rates`);
+        acToggle.title = `${acState} rates`;
         moduleContent.querySelectorAll(`.sharing-price-row[data-period="${period}"]`).forEach(row => {
-          const visible = (row.dataset.foodIncluded === "true") === toggle.checked;
+          const visible = (row.dataset.foodIncluded === "true") === mealToggle.checked &&
+            (row.dataset.airConditioned === "true") === acToggle.checked;
           row.hidden = !visible;
           row.querySelectorAll("input, select, textarea").forEach(control => { control.disabled = !visible; });
         });
       };
-      toggle.addEventListener("change", applyMealView);
-      applyMealView();
+      mealToggle.addEventListener("change", applyPricingView);
+      acToggle.addEventListener("change", applyPricingView);
+      applyPricingView();
     });
     renderOwnerNotices(notices);
     profileForm.addEventListener("submit", async event => {
       event.preventDefault();
       const form = event.currentTarget;
+      if (optionList.querySelector(".amenity-name-edit")) {
+        showToast("Save or cancel the amenity name edit first.", "error");
+        return;
+      }
       const releaseSubmit = beginFormSubmit(form);
       if (!releaseSubmit) return;
+      const amenities = options.filter(option => option.checked).flatMap(option =>
+        option.initialName === option.name && option.values.length ? option.values : [option.name]);
+      const additional = form.elements.otherAmenities.value.split(/\r?\n/).map(item => item.trim()).filter(Boolean);
+      for (const name of additional) if (!amenities.some(amenity => amenity.toLowerCase() === name.toLowerCase())) amenities.push(name);
+      const catalogChanges = [
+        ...removedOptions.map(name => ({ type: "remove", name })),
+        ...options.filter(option => option.original && option.original !== option.name).map(option => ({ type: "rename", name: option.original, value: option.name })),
+        ...options.filter(option => !option.original && !option.local && option.checked).map(option => ({ type: "add", name: option.name })),
+        ...additional.filter(name => !options.some(option => option.name.toLowerCase() === name.toLowerCase())).map(name => ({ type: "add", name }))
+      ];
       const payload = {
         name: form.elements.name.value,
         location: form.elements.location.value,
         city: form.elements.city.value,
         capacity: Number(form.elements.capacity.value),
         description: form.elements.description.value,
-        amenities: form.elements.amenities.value.split(/\r?\n/).map(item => item.trim()).filter(Boolean),
+        amenities,
+        catalogChanges,
         houseRules: form.elements.houseRules.value.split(/\r?\n/).map(item => item.trim()).filter(Boolean),
         published: form.elements.published.checked
       };
@@ -1378,7 +1636,7 @@ async function renderRatesAndNotices(moduleContent) {
         showToast(saved.published ? "PG profile saved and published." : "PG profile saved as private.");
         await renderRatesAndNotices(moduleContent);
       } catch (error) {
-        showToast(error.message);
+        showToast(error.message, "error");
       } finally {
         releaseSubmit();
       }
@@ -1394,6 +1652,7 @@ async function renderRatesAndNotices(moduleContent) {
           sharingType: Number(row.dataset.sharingType),
           period: row.dataset.period,
           foodIncluded: row.dataset.foodIncluded === "true",
+          airConditioned: row.dataset.airConditioned === "true",
           enabled: row.querySelector('[name="enabled"]').checked,
           price: Number(row.querySelector('[name="price"]').value),
           deposit: Number(row.querySelector('[name="deposit"]').value),
@@ -1423,7 +1682,7 @@ async function renderRatesAndNotices(moduleContent) {
     list.innerHTML = notices.map(notice => `
       <article class="owner-notice">
         <div><div class="owner-notice-meta"><span class="notice-status ${notice.status}">${notice.status}</span><span>${escapeHtml(notice.audience.replaceAll("-", " "))}</span><span>${new Date(notice.updatedAt).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}</span></div><h3>${escapeHtml(notice.title)}</h3><p>${escapeHtml(notice.body)}</p></div>
-        <div class="notice-actions"><button type="button" data-edit-notice="${escapeHtml(notice.id)}">Edit</button><button type="button" data-delete-notice="${escapeHtml(notice.id)}">Delete</button></div>
+        <div class="notice-actions"><button type="button" data-edit-notice="${escapeHtml(notice.id)}" aria-label="Edit notice" title="Edit">${iconMarkup("edit", 15)}</button><button type="button" data-delete-notice="${escapeHtml(notice.id)}" aria-label="Delete notice" title="Delete">${iconMarkup("trash", 15)}</button></div>
       </article>`).join("");
     list.querySelectorAll("[data-edit-notice]").forEach(button => button.addEventListener("click", () => {
       const notice = notices.find(item => item.id === button.dataset.editNotice);
@@ -1617,7 +1876,7 @@ async function renderResidentPortal(moduleContent, sectionPage = "Resident app")
           ${stay.billing.canPay ? `<form id="demoRentPaymentForm" class="resident-demo-form"><label>DEMO outcome<select name="outcome"><option value="success">Successful</option><option value="failed">Failed</option><option value="pending">Pending</option><option value="cancelled">Cancelled</option></select></label><button class="button button-primary" type="submit">${iconMarkup("wallet", 14)} Pay rent (DEMO)</button></form><p class="demo-payment-note">Local simulation only. No gateway is configured and no money will be transferred.</p>` : stay.plan.period !== "month" ? `<p class="demo-payment-note">DEMO online payment is available for monthly stays only. Ask the owner to record daily-plan payments.</p>` : stay.billing.status === "paid" ? `<p class="demo-payment-note">This rent period is already recorded as paid.</p>` : stay.billing.status !== "pending" ? `<p class="demo-payment-note">Online payment becomes available in the rent due month.</p>` : ""}</article>
         <article class="resident-card resident-requests-card" id="resident-maintenance"><div class="resident-card-title resident-request-heading"><span class="resident-icon tone-peach">${iconMarkup("wrench", 16)}</span><div><strong>Your service requests</strong><small>Raise an issue and follow every update from your property team.</small></div><button class="resident-outline" id="newServiceRequest">${iconMarkup("plus", 14)} Raise a service request</button></div><div class="service-request-list">${stay.serviceRequests.length ? stay.serviceRequests.map(renderResidentTicket).join("") : `<p class="empty-inline">No requests yet. If something needs attention, your property team is here to help.</p>`}</div></article>
         <article class="resident-card"><div class="resident-card-title"><span class="resident-icon tone-lavender">${iconMarkup("clipboard", 16)}</span><div><strong>Property notices</strong><small>Updates from ${escapeHtml(stay.property.name)}</small></div></div><div class="occupier-notices">${renderOccupierNotices(stay.notices)}</div></article>
-        <article class="resident-card" id="resident-room-details"><div class="resident-card-title"><span class="resident-icon tone-mint">${iconMarkup("building", 16)}</span><div><strong>Your room &amp; stay</strong><small>Everything about your current stay</small></div></div><div class="resident-room"><span class="room-number">${escapeHtml(stay.room)}</span><span><strong>${escapeHtml(stay.bed)} · ${escapeHtml(stay.plan.label)}</strong><small>${escapeHtml(stay.property.amenities.join(" · "))}</small></span></div><div class="rule-list">${stay.property.houseRules.map(rule => `<p>• ${escapeHtml(rule)}</p>`).join("")}</div></article>
+        <article class="resident-card" id="resident-room-details"><div class="resident-card-title"><span class="resident-icon tone-mint">${iconMarkup("building", 16)}</span><div><strong>Your room &amp; stay</strong><small>Everything about your current stay</small></div></div><div class="resident-room"><span class="room-number">${escapeHtml(stay.room)}</span><span><strong>${escapeHtml(stay.bed)} · ${escapeHtml(stay.plan.label)}</strong><span class="amenity-list">${renderAmenityList(stay.property.amenities)}</span></span></div><div class="rule-list">${stay.property.houseRules.map(rule => `<p>• ${escapeHtml(rule)}</p>`).join("")}</div></article>
         <article class="resident-card payment-history"><div class="resident-card-title"><span class="resident-icon tone-blue">${iconMarkup("wallet", 16)}</span><div><strong>Payment history</strong><small>Your recorded transactions</small></div></div>${renderResidentPaymentHistory(residentPayments)}</article>
       </div>
       <p class="resident-footnote">A good place to call home. Need anything? Let your property team know.</p>
@@ -1680,6 +1939,11 @@ async function renderResidentServices(moduleContent, servicePage) {
   ];
   const service = services.find(item => item.title === servicePage);
   if (!service) throw new Error("This resident service is not available.");
+  const residentMenus = service.key === "food" && stay.hasActiveStay
+    ? stay.messMenus?.length
+      ? `<section class="resident-mess-menus"><div class="resident-card-title"><span class="resident-icon tone-peach">${iconMarkup("calendar", 16)}</span><div><strong>Upcoming mess menu</strong><small>Recent menu changes are shared in Property notices.</small></div></div><div class="resident-mess-menu-list">${stay.messMenus.map(menu => `<article class="resident-mess-menu-day"><div><strong>${escapeHtml(new Date(`${menu.date}T00:00:00`).toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long" }))}</strong>${menu.occasion ? `<span class="mess-occasion-badge">${iconMarkup("sparkles", 12)} ${escapeHtml(menu.occasion)}</span>` : ""}</div><div class="resident-mess-meals">${[["Breakfast", menu.breakfast, "breakfast", "calendar"], ["Lunch", menu.lunch, "lunch", "utensils"], ["Evening snacks", menu.eveningSnacks, "snacks", "coffee"], ["Dinner", menu.dinner, "dinner", "sparkles"]].map(([label, items, meal, icon]) => `<article class="resident-mess-meal ${meal}"><span class="resident-mess-meal-icon">${iconMarkup(icon, 15)}</span><div><strong>${label}</strong><span>${items ? escapeHtml(items) : "Not planned"}</span></div></article>`).join("")}</div></article>`).join("")}</div></section>`
+      : `<section class="resident-mess-menus"><div class="resident-card-title"><span class="resident-icon tone-peach">${iconMarkup("calendar", 16)}</span><div><strong>Mess menu</strong><small>No upcoming menus have been published yet.</small></div></div></section>`
+    : "";
   moduleContent.innerHTML = `
     <section class="resident-portal resident-section-page resident-services-page">
       <div class="resident-section-intro resident-service-intro service-${service.key}"><span class="resident-icon">${iconMarkup(service.icon, 17)}</span><div><p class="eyebrow">YOUR SERVICES</p><h2>${escapeHtml(service.title)}</h2><p>${escapeHtml(pageDescriptions[servicePage][1])}</p></div></div>
@@ -1691,6 +1955,7 @@ async function renderResidentServices(moduleContent, servicePage) {
           <span class="resident-service-status ${service.statusTone}">${escapeHtml(service.status)}</span>
         </article>
       </div>
+      ${residentMenus}
     </section>`;
 }
 
@@ -1840,7 +2105,7 @@ function renderPublicPropertyCards(properties) {
         <h3>${escapeHtml(property.name)}</h3>
         <p class="listing-location">${iconMarkup("building", 14)} ${escapeHtml(property.location)}</p>
         <p class="listing-description">${escapeHtml(property.description)}</p>
-        <div class="amenity-list">${property.amenities.slice(0, 4).map(amenity => `<span>${escapeHtml(amenity)}</span>`).join("")}</div>
+        <div class="amenity-list">${renderAmenityList(property.amenities.slice(0, 4))}</div>
         <div class="listing-price-row"><span class="listing-price">${lowest === null ? "Rates unavailable" : `From <strong>${money(lowest)}</strong><small> / ${ratePeriod === "day" ? "day" : "month"}</small>`}</span><button class="button button-primary" data-view-property="${escapeHtml(property.id)}">See prices &amp; details ${iconMarkup("arrow-right", 14)}</button></div>
       </div>
     </article>`;
@@ -1868,7 +2133,7 @@ function renderPublicPropertyRates(property, sharingType, selectedRateId) {
   return rates.map(rate => `
     <label class="public-rate ${rate.id === selectedRateId ? "selected" : ""}">
       <input type="radio" name="rateId" value="${escapeHtml(rate.id)}" ${rate.id === selectedRateId ? "checked" : ""}>
-      <span class="public-rate-copy"><strong>${rate.period === "day" ? "Daily Stay" : "Monthly Stay"} · Meals ${rate.foodIncluded ? "included" : "not included"}</strong><small>${rate.foodIncluded ? escapeHtml(rate.foodDetails) : "Meals are not included"}</small><small>Security deposit: ${money(rate.deposit)} · Minimum ${rate.minimumStay} ${rate.period === "day" ? "day(s)" : "month(s)"}</small></span>
+      <span class="public-rate-copy"><strong>${rate.period === "day" ? "Daily Stay" : "Monthly Stay"} · ${rate.airConditioned ? "AC" : "Non-AC"} · Meals ${rate.foodIncluded ? "included" : "not included"}</strong><small>${rate.foodIncluded ? escapeHtml(rate.foodDetails) : "Meals are not included"}</small><small>Security deposit: ${money(rate.deposit)} · Minimum ${rate.minimumStay} ${rate.period === "day" ? "day(s)" : "month(s)"}</small></span>
       <span class="public-rate-price"><strong>${money(rate.price)}</strong><small>/ ${rate.period === "day" ? "day" : "month"}</small></span>
     </label>`).join("");
 }
@@ -1881,7 +2146,7 @@ async function renderPublicProperty(moduleContent, property, onBack, onSignIn) {
   moduleContent.innerHTML = `
     <section class="public-detail">
       <button class="back-link" id="backToListings">${iconMarkup("arrow-left", 15)} All PGs</button>
-      <div class="public-detail-header"><div class="public-property-cover detail-cover ${escapeHtml(property.image)}"><span class="cover-house">${iconMarkup("building", 46)}</span><span class="availability-badge">${property.availableBeds} beds available</span></div><div class="detail-title"><p class="eyebrow">${escapeHtml(property.city)} · VERIFIED LISTING</p><h2>${escapeHtml(property.name)}</h2><p>${iconMarkup("building", 13)} ${escapeHtml(property.location)}</p><p>${escapeHtml(property.description)}</p><div class="amenity-list">${property.amenities.map(amenity => `<span>${escapeHtml(amenity)}</span>`).join("")}</div></div></div>
+      <div class="public-detail-header"><div class="public-property-cover detail-cover ${escapeHtml(property.image)}"><span class="cover-house">${iconMarkup("building", 46)}</span><span class="availability-badge">${property.availableBeds} beds available</span></div><div class="detail-title"><p class="eyebrow">${escapeHtml(property.city)} · VERIFIED LISTING</p><h2>${escapeHtml(property.name)}</h2><p>${iconMarkup("building", 13)} ${escapeHtml(property.location)}</p><p>${escapeHtml(property.description)}</p><div class="amenity-list">${renderAmenityList(property.amenities)}</div></div></div>
       <div class="public-detail-grid">
         <section class="setup-panel"><div class="setup-panel-heading"><div><h2>Choose your stay</h2><p>Prices are per person. Food inclusion and deposits are shown clearly.</p></div></div><form id="stayRequestForm" class="stay-request-form">
           <label>Room sharing<select name="sharingType" id="publicSharingType">${(property.sharingTypes || [...new Set(property.rates.map(rate => rate.sharingType))]).map(sharingType => `<option value="${sharingType}" ${sharingType === defaultSharingType ? "selected" : ""}>${sharingType} Sharing</option>`).join("")}</select></label>
@@ -1932,7 +2197,7 @@ async function renderPublicProperty(moduleContent, property, onBack, onSignIn) {
     form.elements.stayLength.value = String(Math.max(Number(form.elements.stayLength.value) || rate.minimumStay, rate.minimumStay));
     moduleContent.querySelector("#stayLengthUnit").textContent = rate.period === "day" ? "(Days)" : "(Months)";
     const estimated = rate.price * Number(form.elements.stayLength.value);
-    moduleContent.querySelector("#selectedRateSummary").innerHTML = `<span>Estimated ${rate.period === "day" ? "daily" : "monthly"} stay price (${form.elements.stayLength.value} ${rate.period === "day" ? "day(s)" : "month(s)"}) · ${sharingType} sharing</span><strong>${money(estimated)}</strong><small>${money(rate.price)} / ${rate.period === "day" ? "day" : "month"} · ${rate.foodIncluded ? `Meals: ${escapeHtml(rate.foodDetails)}` : "Meals not included"} · Deposit ${money(rate.deposit)} extra</small>`;
+    moduleContent.querySelector("#selectedRateSummary").innerHTML = `<span>Estimated ${rate.period === "day" ? "daily" : "monthly"} stay price (${form.elements.stayLength.value} ${rate.period === "day" ? "day(s)" : "month(s)"}) · ${sharingType} sharing · ${rate.airConditioned ? "AC" : "Non-AC"}</span><strong>${money(estimated)}</strong><small>${money(rate.price)} / ${rate.period === "day" ? "day" : "month"} · ${rate.foodIncluded ? `Meals: ${escapeHtml(rate.foodDetails)}` : "Meals not included"} · Deposit ${money(rate.deposit)} extra</small>`;
   }
   function renderSelectedSharingRates() {
     const sharingType = Number(sharingSelect.value);
@@ -3036,18 +3301,60 @@ async function renderPayments(moduleContent) {
   const tenantNames = [...new Set(finance.payments.map(payment => payment.resident))].sort((a, b) => a.localeCompare(b));
   const pageSize = 20;
   let page = 1;
+  const rentPayments = finance.payments.filter(payment => payment.type === "rent");
+  const paymentMonth = payment => payment.billingPeriod || String(payment.date).slice(0, 7);
+  const rentPaidFor = (stayId, month) => rentPayments
+    .filter(payment => payment.stayId === stayId && payment.status.toLowerCase() === "paid" && paymentMonth(payment) === month)
+    .reduce((total, payment) => total + payment.amount, 0);
+  const rentForStay = (stay, month) => {
+    const paid = rentPaidFor(stay.id, month);
+    const dueInMonth = String(stay.nextDueDate).slice(0, 7) === month;
+    const outstanding = dueInMonth ? Math.max(0, Number(stay.contractedPrice) - paid) : 0;
+    const status = paid >= Number(stay.contractedPrice) && paid > 0
+      ? "Paid"
+      : dueInMonth ? (stay.nextDueDate < today ? "Overdue" : "Pending") : "Not due";
+    return { paid, outstanding, dueInMonth, status };
+  };
+  const rentReport = month => {
+    const due = activeStays.map(stay => ({ stay, rent: rentForStay(stay, month) })).filter(item => item.rent.dueInMonth);
+    const overdue = due.filter(item => item.rent.status === "Overdue").reduce((total, item) => total + item.rent.outstanding, 0);
+    const pending = due.filter(item => item.rent.status !== "Overdue").reduce((total, item) => total + item.rent.outstanding, 0);
+    const collected = rentPayments.filter(payment => payment.status.toLowerCase() === "paid" && paymentMonth(payment) === month)
+      .reduce((total, payment) => total + payment.amount, 0);
+    const paidCount = rentPayments.filter(payment => payment.status.toLowerCase() === "paid" && paymentMonth(payment) === month).length;
+    const pendingCount = rentPayments.filter(payment => payment.status.toLowerCase() === "pending" && paymentMonth(payment) === month).length;
+    return { collected, pending, overdue, paidCount, pendingCount };
+  };
+  const initialRentReport = rentReport(currentMonth);
+  const allTimeRentCollected = rentPayments.filter(payment => payment.status.toLowerCase() === "paid")
+    .reduce((total, payment) => total + payment.amount, 0);
   moduleContent.innerHTML = `
     <section class="finance-workspace">
       <div class="ticket-metrics finance-metrics">
-        <article><span>Total collected</span><strong>${money(finance.summary.totalCollected)}</strong></article>
-        <article><span>Collected this month</span><strong>${money(finance.summary.collectedThisMonth)}</strong></article>
-        <article><span>Rent due this month</span><strong>${money(finance.summary.rentDueThisMonth)}</strong></article>
-        <article><span>Deposits recorded</span><strong>${money(finance.summary.depositsHeld)}</strong></article>
-        <article><span>Pending transactions</span><strong>${money(finance.summary.pendingAmount)}</strong><small>${finance.summary.pendingPaymentCount} pending</small></article>
-        <article><span>Successful payments</span><strong>${finance.summary.successfulPaymentCount}</strong></article>
+        <article><span>Total rent collected</span><strong>${money(allTimeRentCollected)}</strong><small>All successful rent payments</small></article>
+        <article><span>Rent collected this month</span><strong id="rentCollectedMetric">${money(initialRentReport.collected)}</strong><small id="rentPaidCount">0 successful payments</small></article>
+        <article><span>Pending rent</span><strong id="rentPendingMetric">${money(initialRentReport.pending)}</strong><small>Not yet overdue</small></article>
+        <article><span>Overdue rent</span><strong id="rentOverdueMetric">${money(initialRentReport.overdue)}</strong><small>Past the due date</small></article>
+        <article><span>Successful payments · rent</span><strong id="rentSuccessfulCount">${initialRentReport.paidCount}</strong><small>Selected month</small></article>
+        <article><span>Pending rent payments</span><strong id="rentPendingCount">${initialRentReport.pendingCount}</strong><small>Awaiting confirmation</small></article>
         <article><span>Failed transactions</span><strong>${finance.summary.failedPaymentCount}</strong></article>
         <article><span>Expenses this month</span><strong>${money(finance.summary.expensesThisMonth)}</strong></article>
       </div>
+      <section class="setup-panel rent-tracking-panel">
+        <div class="setup-panel-heading"><div><h2>Rent tracking &amp; monthly report</h2><p>Review rent collection, outstanding balances and tenant due dates by month.</p></div><label class="rent-month-control">Reporting month<input id="rentMonthFilter" type="month" value="${currentMonth}"></label></div>
+        <div class="rent-report-summary" aria-live="polite">
+          <article><span>Collected</span><strong id="rentReportCollected">${money(initialRentReport.collected)}</strong></article>
+          <article><span>Pending</span><strong id="rentReportPending">${money(initialRentReport.pending)}</strong></article>
+          <article><span>Overdue</span><strong id="rentReportOverdue">${money(initialRentReport.overdue)}</strong></article>
+        </div>
+        <div class="rent-section-heading"><div><h3>Tenant-wise rent status</h3><p>Due date, contracted rent and balance for each active stay.</p></div></div>
+        <div class="rent-tenant-filters">
+          <label>Search tenants<input id="rentTenantSearch" type="search" placeholder="Name, property or room"></label>
+          <label>Payment status<select id="rentTenantStatus"><option value="">All statuses</option><option>Paid</option><option>Pending</option><option>Overdue</option><option>Not due</option></select></label>
+        </div>
+        <div class="lead-table-wrap responsive-table rent-table-wrap" role="region" aria-label="Tenant rent tracking" tabindex="0"><table class="lead-table rent-tenant-table"><thead><tr><th>TENANT</th><th>PROPERTY</th><th>ROOM</th><th>MONTHLY RENT</th><th>STATUS</th><th>DUE DATE</th><th>OUTSTANDING</th></tr></thead><tbody id="rentTenantRows"></tbody></table></div>
+        <div class="overdue-rent-section"><div class="rent-section-heading"><div><h3>Overdue tenants</h3><p>Past-due rent balances requiring follow-up.</p></div><span class="overdue-count" id="overdueTenantCount">0 tenants</span></div><div id="overdueTenantList" class="overdue-tenant-list"></div></div>
+      </section>
       <div class="setup-columns finance-forms">
         <section class="setup-panel">
           <div class="setup-panel-heading"><div><h2>Record a resident payment</h2><p>Manually record rent, deposits or another transaction.</p></div><span class="setup-icon">${iconMarkup("wallet", 16)}</span></div>
@@ -3057,6 +3364,7 @@ async function renderPayments(moduleContent) {
             <label>Amount<input name="amount" type="number" min="1" max="100000000" required></label>
             <label>Payment date<input name="date" type="date" value="${today}" required></label>
             <label>Status<select name="status"><option value="Paid">Paid</option><option value="Pending">Pending</option></select></label>
+            <label>Payment method<select name="paymentMethod"><option value="cash">Cash</option><option value="upi">UPI</option><option value="bank_transfer">Bank transfer</option><option value="card">Card</option><option value="other">Other</option></select></label>
             <label>Reference / note<input name="label" maxlength="100" placeholder="Optional receipt or reference"></label>
             <button class="button button-primary" type="submit">Save payment</button>
           </form>` : `<div class="empty-state">Add an approved resident stay before recording payments.</div>`}
@@ -3082,9 +3390,10 @@ async function renderPayments(moduleContent) {
           <label>Status<select id="paymentStatusFilter"><option value="">All statuses</option><option>Paid</option><option>Pending</option><option>Failed</option><option>Cancelled</option></select></label>
           <label>From date<input id="paymentFromFilter" type="date"></label>
           <label>To date<input id="paymentToFilter" type="date"></label>
+          <label>Payment month<input id="paymentMonthFilter" type="month"></label>
         </div>
         <p id="paymentFilterCount" class="finance-filter-count"></p>
-        <div class="lead-table-wrap responsive-table" role="region" aria-label="Payment records" tabindex="0"><table class="lead-table payment-table"><thead><tr><th>DATE</th><th>RESIDENT</th><th>PROPERTY / ROOM</th><th>TYPE</th><th>REFERENCE</th><th>METHOD</th><th>AMOUNT</th><th>STATUS</th><th>ACTIONS</th></tr></thead><tbody id="paymentRows"></tbody></table></div>
+        <div class="lead-table-wrap responsive-table" role="region" aria-label="Payment records" tabindex="0"><table class="lead-table payment-table"><thead><tr><th>PAYMENT DATE</th><th>RESIDENT</th><th>PROPERTY / ROOM</th><th>TYPE</th><th>TRANSACTION ID / REFERENCE</th><th>METHOD</th><th>AMOUNT</th><th>STATUS</th><th>ACTIONS</th></tr></thead><tbody id="paymentRows"></tbody></table></div>
         <div id="paymentPagination" class="finance-pagination"></div>
         <p class="service-desk-note">Completed DEMO records are immutable. Corrections to owner-recorded manual entries require a reason and are added to the audit history.</p>
       </section>
@@ -3109,6 +3418,49 @@ async function renderPayments(moduleContent) {
       </dialog>
     </section>`;
 
+  function renderRentTracking() {
+    const month = moduleContent.querySelector("#rentMonthFilter").value || currentMonth;
+    const report = rentReport(month);
+    moduleContent.querySelector("#rentCollectedMetric").textContent = money(report.collected);
+    moduleContent.querySelector("#rentPaidCount").textContent = `${report.paidCount} successful payment${report.paidCount === 1 ? "" : "s"}`;
+    moduleContent.querySelector("#rentPendingMetric").textContent = money(report.pending);
+    moduleContent.querySelector("#rentOverdueMetric").textContent = money(report.overdue);
+    moduleContent.querySelector("#rentSuccessfulCount").textContent = String(report.paidCount);
+    moduleContent.querySelector("#rentPendingCount").textContent = String(report.pendingCount);
+    moduleContent.querySelector("#rentReportCollected").textContent = money(report.collected);
+    moduleContent.querySelector("#rentReportPending").textContent = money(report.pending);
+    moduleContent.querySelector("#rentReportOverdue").textContent = money(report.overdue);
+    const query = moduleContent.querySelector("#rentTenantSearch").value.trim().toLowerCase();
+    const status = moduleContent.querySelector("#rentTenantStatus").value;
+    const tenants = activeStays.map(stay => ({ stay, rent: rentForStay(stay, month) }))
+      .filter(({ stay, rent }) => {
+        const searchable = `${stay.resident.name} ${stay.property} ${stay.room} ${stay.bed}`.toLowerCase();
+        return (!query || searchable.includes(query)) && (!status || rent.status === status);
+      });
+    moduleContent.querySelector("#rentTenantRows").innerHTML = tenants.length
+      ? tenants.map(({ stay, rent }) => `<tr>
+          <td><strong>${escapeHtml(stay.resident.name)}</strong></td>
+          <td>${escapeHtml(stay.property)}</td>
+          <td>${escapeHtml(stay.room)}${stay.bed ? `<small>Bed ${escapeHtml(stay.bed)}</small>` : ""}</td>
+          <td>${money(stay.contractedPrice)}</td>
+          <td><span class="status-pill ${escapeHtml(statusClass(rent.status))}">${escapeHtml(rent.status)}</span></td>
+          <td>${escapeHtml(validDateForDisplay(stay.nextDueDate))}</td>
+          <td>${rent.outstanding ? money(rent.outstanding) : "—"}</td>
+        </tr>`).join("")
+      : `<tr><td colspan="7"><div class="empty-state">No tenants match these filters.</div></td></tr>`;
+    const overdueTenants = activeStays.map(stay => ({ stay, rent: rentForStay(stay, month) }))
+      .filter(({ rent }) => rent.status === "Overdue");
+    moduleContent.querySelector("#overdueTenantCount").textContent = `${overdueTenants.length} ${overdueTenants.length === 1 ? "tenant" : "tenants"}`;
+    moduleContent.querySelector("#overdueTenantList").innerHTML = overdueTenants.length
+      ? overdueTenants.map(({ stay, rent }) => `<article><div><strong>${escapeHtml(stay.resident.name)}</strong><small>${escapeHtml(stay.property)} · Room ${escapeHtml(stay.room)} · Due ${escapeHtml(validDateForDisplay(stay.nextDueDate))}</small></div><strong>${money(rent.outstanding)}</strong></article>`).join("")
+      : `<p class="empty-inline">No overdue rent for this month.</p>`;
+  }
+  renderRentTracking();
+  moduleContent.querySelector("#rentMonthFilter").addEventListener("input", renderRentTracking);
+  moduleContent.querySelector("#rentMonthFilter").addEventListener("change", renderRentTracking);
+  moduleContent.querySelector("#rentTenantSearch").addEventListener("input", renderRentTracking);
+  moduleContent.querySelector("#rentTenantStatus").addEventListener("change", renderRentTracking);
+
   const paymentRows = moduleContent.querySelector("#paymentRows");
   function filteredPayments() {
     const query = moduleContent.querySelector("#paymentSearch").value.trim().toLowerCase();
@@ -3117,6 +3469,7 @@ async function renderPayments(moduleContent) {
     const status = moduleContent.querySelector("#paymentStatusFilter").value.toLowerCase();
     const from = moduleContent.querySelector("#paymentFromFilter").value;
     const to = moduleContent.querySelector("#paymentToFilter").value;
+    const month = moduleContent.querySelector("#paymentMonthFilter").value;
     return finance.payments.filter(payment => {
       const searchable = `${payment.transactionReference || ""} ${payment.label} ${payment.resident} ${payment.property} ${payment.room}`.toLowerCase();
       return (!query || searchable.includes(query)) &&
@@ -3124,7 +3477,8 @@ async function renderPayments(moduleContent) {
         (!property || payment.property === property) &&
         (!status || payment.status.toLowerCase() === status) &&
         (!from || payment.date >= from) &&
-        (!to || payment.date <= to);
+        (!to || payment.date <= to) &&
+        (!month || paymentMonth(payment) === month);
     });
   }
   function renderPaymentRows() {
@@ -3356,7 +3710,184 @@ async function renderAnalytics(moduleContent, dashboardData = null) {
   moduleContent.querySelectorAll("#analyticsFrom, #analyticsTo, #analyticsProperty").forEach(control => control.addEventListener("change", reload));
 }
 
+async function renderMessMenu(moduleContent) {
+  if (!state.properties.length) {
+    moduleContent.innerHTML = `<section class="module-view"><h2>Add a property to start planning meals</h2><p>Your date-specific mess menus will be saved for the selected PG and shared with its current residents.</p></section>`;
+    return;
+  }
+  const properties = state.properties;
+  const selectedPropertyId = state.selectedPropertyId || properties[0].id;
+  state.selectedPropertyId = selectedPropertyId;
+  const today = new Date().toISOString().slice(0, 10);
+  moduleContent.innerHTML = `
+    <section class="mess-menu-page">
+      <header class="mess-menu-hero"><span class="mess-menu-hero-icon">${iconMarkup("sparkles", 21)}</span><div><p class="eyebrow">RESIDENT DINING</p><h2>Mess menu</h2><p>Plan meals ahead, add festival specials and keep residents informed.</p></div><span class="mess-menu-notify-note">${iconMarkup("bell", 14)} Resident notice on every update</span></header>
+      <section class="setup-toolbar mess-menu-toolbar" aria-label="Mess menu controls">
+        <label>Property<select id="messMenuProperty">${properties.map(property => `<option value="${escapeHtml(property.id)}" ${property.id === selectedPropertyId ? "selected" : ""}>${escapeHtml(property.name)}</option>`).join("")}</select></label>
+        <label>Choose date<input id="messMenuDate" type="date" value="${today}"></label>
+        <fieldset class="mess-menu-view-toggle"><legend>Menu view</legend><button type="button" data-menu-view="daily" aria-pressed="true">Daily</button><button type="button" data-menu-view="weekly" aria-pressed="false">Weekly</button></fieldset>
+      </section>
+      <div class="mess-menu-layout">
+        <section class="setup-panel mess-menu-editor">
+          <div class="setup-panel-heading"><div><h3 id="messMenuFormHeading">Plan the day's menu</h3><p>Enter dishes or meal notes. Use a new line for each item.</p></div><span class="setup-icon">${iconMarkup("clipboard", 16)}</span></div>
+          <form id="messMenuForm" class="mess-menu-form">
+            <label>Menu date<input name="menuDate" type="date" value="${today}" required></label>
+            <label>Special occasion <span class="optional-label">Optional</span><input name="occasion" maxlength="120" placeholder="e.g. Diwali, birthday, house celebration"></label>
+            <label class="mess-meal-field"><span class="mess-meal-icon breakfast">${iconMarkup("calendar", 15)}</span>Breakfast<textarea name="breakfast" maxlength="500" rows="2" placeholder="e.g. Poha, fruit, tea"></textarea></label>
+            <label class="mess-meal-field"><span class="mess-meal-icon lunch">${iconMarkup("utensils", 15)}</span>Lunch<textarea name="lunch" maxlength="500" rows="2" placeholder="e.g. Dal, rice, seasonal sabzi, roti"></textarea></label>
+            <label class="mess-meal-field"><span class="mess-meal-icon snacks">${iconMarkup("coffee", 15)}</span>Evening snacks<textarea name="eveningSnacks" maxlength="500" rows="2" placeholder="e.g. Veg sandwich and chai"></textarea></label>
+            <label class="mess-meal-field"><span class="mess-meal-icon dinner">${iconMarkup("sparkles", 15)}</span>Dinner<textarea name="dinner" maxlength="500" rows="2" placeholder="e.g. Paneer curry, jeera rice, salad"></textarea></label>
+            <label class="mess-repeat-field">Apply menu to<select name="repeat"><option value="date">This date only</option><option value="week">Every day this week</option><option value="month">Every day this month</option></select></label>
+            <button type="submit" class="button button-primary" id="saveMessMenu">${iconMarkup("check", 15)} Save menu &amp; notify residents</button>
+          </form>
+        </section>
+        <section class="setup-panel mess-menu-schedule">
+          <div class="setup-panel-heading"><div><h3 id="messMenuScheduleHeading">Menu for today</h3><p id="messMenuScheduleSubheading">Your meals at a glance.</p></div><span class="setup-icon">${iconMarkup("calendar", 16)}</span></div>
+          <div id="messMenuSchedule"></div>
+        </section>
+      </div>
+    </section>`;
+
+  const propertySelect = moduleContent.querySelector("#messMenuProperty");
+  const dateInput = moduleContent.querySelector("#messMenuDate");
+  const form = moduleContent.querySelector("#messMenuForm");
+  const formDate = form.elements.menuDate;
+  let view = "daily";
+  let menus = [];
+  const dateKey = date => `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}-${String(date.getUTCDate()).padStart(2, "0")}`;
+  const parseDate = value => new Date(`${value}T00:00:00.000Z`);
+  const prettyDate = value => new Date(`${value}T00:00:00`).toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+  const meals = [
+    ["Breakfast", "breakfast", "calendar"],
+    ["Lunch", "lunch", "utensils"],
+    ["Evening snacks", "eveningSnacks", "coffee"],
+    ["Dinner", "dinner", "sparkles"]
+  ];
+  const menuFor = date => menus.find(menu => menu.date === date);
+  const populateForm = date => {
+    const menu = menuFor(date);
+    formDate.value = date;
+    form.elements.occasion.value = menu?.occasion || "";
+    for (const [, field] of meals) form.elements[field].value = menu?.[field] || "";
+    moduleContent.querySelector("#messMenuFormHeading").textContent = menu ? `Edit menu · ${prettyDate(date)}` : `Plan menu · ${prettyDate(date)}`;
+  };
+  const menuCard = (date, compact = false) => {
+    const menu = menuFor(date);
+    if (!menu) return `<div class="mess-menu-empty-day"><span>${iconMarkup("calendar", 16)}</span><p>No menu planned yet.</p><button type="button" data-edit-menu-date="${date}">Add menu</button></div>`;
+    return `<article class="mess-day-card${compact ? " compact" : ""}">
+      <div class="mess-day-card-head"><strong>${escapeHtml(prettyDate(date))}</strong>${menu.occasion ? `<span class="mess-occasion-badge">${iconMarkup("sparkles", 12)} ${escapeHtml(menu.occasion)}</span>` : ""}<button type="button" class="mess-edit-button" data-edit-menu-date="${date}" aria-label="Edit menu for ${escapeHtml(prettyDate(date))}" title="Edit menu">${iconMarkup("edit", 14)}</button></div>
+      <div class="mess-meal-list">${meals.map(([label, field, icon]) => `<div class="mess-menu-meal"><span class="mess-meal-icon ${field}">${iconMarkup(icon, 14)}</span><span><strong>${label}</strong><small>${menu[field] ? escapeHtml(menu[field]) : "Not planned"}</small></span></div>`).join("")}</div>
+    </article>`;
+  };
+  const drawSchedule = () => {
+    const selectedDate = dateInput.value || today;
+    const schedule = moduleContent.querySelector("#messMenuSchedule");
+    const heading = moduleContent.querySelector("#messMenuScheduleHeading");
+    const subheading = moduleContent.querySelector("#messMenuScheduleSubheading");
+    if (view === "daily") {
+      heading.textContent = "Daily menu";
+      subheading.textContent = prettyDate(selectedDate);
+      schedule.innerHTML = menuCard(selectedDate);
+      return;
+    }
+    const monday = parseDate(selectedDate);
+    const weekday = (monday.getUTCDay() + 6) % 7;
+    monday.setUTCDate(monday.getUTCDate() - weekday);
+    const weekDates = Array.from({ length: 7 }, (_, index) => {
+      const date = new Date(monday);
+      date.setUTCDate(date.getUTCDate() + index);
+      return dateKey(date);
+    });
+    heading.textContent = "Weekly menu";
+    subheading.textContent = `${prettyDate(weekDates[0])} – ${prettyDate(weekDates[6])}`;
+    schedule.innerHTML = `<div class="mess-week-grid">${weekDates.map(date => `<div class="mess-week-day${date === selectedDate ? " selected" : ""}"><div class="mess-week-day-title">${escapeHtml(new Date(`${date}T00:00:00`).toLocaleDateString("en-IN", { weekday: "short", day: "numeric" }))}</div>${menuCard(date, true)}</div>`).join("")}</div>`;
+  };
+  const loadMenus = async () => {
+    menus = await api(`/api/properties/${encodeURIComponent(propertySelect.value)}/mess-menus`);
+    populateForm(dateInput.value || today);
+    drawSchedule();
+  };
+  propertySelect.addEventListener("change", () => {
+    state.selectedPropertyId = propertySelect.value;
+    loadMenus().catch(error => showToast(error.message, "error"));
+  });
+  dateInput.addEventListener("change", () => {
+    populateForm(dateInput.value);
+    drawSchedule();
+  });
+  formDate.addEventListener("change", () => {
+    dateInput.value = formDate.value;
+    populateForm(formDate.value);
+    drawSchedule();
+  });
+  moduleContent.querySelectorAll("[data-menu-view]").forEach(button => button.addEventListener("click", () => {
+    view = button.dataset.menuView;
+    moduleContent.querySelectorAll("[data-menu-view]").forEach(item => item.setAttribute("aria-pressed", String(item === button)));
+    drawSchedule();
+  }));
+  moduleContent.querySelector("#messMenuSchedule").addEventListener("click", event => {
+    const editButton = event.target.closest("[data-edit-menu-date]");
+    if (!editButton) return;
+    dateInput.value = editButton.dataset.editMenuDate;
+    populateForm(dateInput.value);
+    drawSchedule();
+    form.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  });
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    const date = formDate.value;
+    const selection = form.elements.repeat.value;
+    const selected = parseDate(date);
+    let dates = [date];
+    if (selection === "week") {
+      const firstDay = new Date(selected);
+      firstDay.setUTCDate(firstDay.getUTCDate() - ((firstDay.getUTCDay() + 6) % 7));
+      dates = Array.from({ length: 7 }, (_, index) => {
+        const day = new Date(firstDay);
+        day.setUTCDate(day.getUTCDate() + index);
+        return dateKey(day);
+      });
+    } else if (selection === "month") {
+      const year = selected.getUTCFullYear();
+      const month = selected.getUTCMonth();
+      const lastDay = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+      dates = Array.from({ length: lastDay }, (_, index) => dateKey(new Date(Date.UTC(year, month, index + 1))));
+    }
+    const baseMenu = {
+      occasion: form.elements.occasion.value,
+      breakfast: form.elements.breakfast.value,
+      lunch: form.elements.lunch.value,
+      eveningSnacks: form.elements.eveningSnacks.value,
+      dinner: form.elements.dinner.value
+    };
+    const button = form.querySelector("#saveMessMenu");
+    button.disabled = true;
+    try {
+      const result = await api(`/api/properties/${encodeURIComponent(propertySelect.value)}/mess-menus`, {
+        method: "POST",
+        body: JSON.stringify({ menus: dates.map(menuDate => ({ ...baseMenu, date: menuDate })) })
+      });
+      for (const updatedMenu of result.menus) {
+        const existingIndex = menus.findIndex(menu => menu.date === updatedMenu.date);
+        if (existingIndex < 0) menus.push(updatedMenu);
+        else menus[existingIndex] = updatedMenu;
+      }
+      menus.sort((a, b) => a.date.localeCompare(b.date));
+      form.elements.repeat.value = "date";
+      showToast(`Menu saved for ${result.updatedCount} ${result.updatedCount === 1 ? "date" : "dates"}. A resident notice was published.`, "success");
+      populateForm(date);
+      drawSchedule();
+    } catch (error) {
+      showToast(error.message, "error");
+    } finally {
+      button.disabled = false;
+    }
+  });
+  await loadMenus();
+}
+
 async function renderModule(page) {
+  if (page === "Mess menu") return renderMessMenu(document.getElementById("moduleContent"));
   if (page === "Rates & notices") return renderRatesAndNotices(document.getElementById("moduleContent"));
   if (page === "Find a PG") return renderFindPG(document.getElementById("moduleContent"));
   if (["Resident app", "Room details", "Rent & payments", "Maintenance"].includes(page)) {
@@ -3589,7 +4120,7 @@ function configureWorkspace() {
     admin: ["", "", "PLATFORM TOOLS"]
   }[role] || [];
   const navGroups = [
-    ["Overview", "Properties", "Residents", "Bookings & leads", "Payments", "Operations", "Rates & notices"],
+    ["Overview", "Properties", "Residents", "Bookings & leads", "Payments", "Operations", "Mess menu", "Rates & notices"],
     ["Growth centre", "Analytics"],
     ["Find a PG", "Resident app", "Staff workspace", "Platform admin"]
   ];

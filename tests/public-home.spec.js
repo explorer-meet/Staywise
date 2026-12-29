@@ -31,6 +31,192 @@ test.beforeEach(async ({ page }) => {
   });
 });
 
+test("custom amenities become shared choices while each property retains its selections", async ({ page }) => {
+  let savedProperty = {
+    ...property, id: "pg-amenities", capacity: 12, occupied: 0, active: true, published: false,
+    amenities: ["- Housekeeping", "Laundry", "Roof garden"], houseRules: []
+  };
+  let catalog = ["Wi-Fi", "Housekeeping", "Laundry Service", "Shared Gym"];
+  let ownerName = "Test Owner";
+  await page.route("**/api/auth/session", route => route.fulfill({ json: {
+    user: { role: "owner", status: "active", fullName: ownerName, email: "owner@example.com" }, csrfToken: "test"
+  } }));
+  await page.route("**/api/dashboard**", route => route.fulfill({ json: dashboard }));
+  await page.route("**/api/leads", route => route.fulfill({ json: [] }));
+  await page.route("**/api/amenities", route => route.fulfill({ json: catalog }));
+  await page.route("**/api/properties", route => route.fulfill({ json: [savedProperty] }));
+  await page.route("**/api/properties/pg-amenities", route => {
+    if (route.request().method() === "PATCH") {
+      const { catalogChanges, ...profile } = route.request().postDataJSON();
+      savedProperty = { ...savedProperty, ...profile };
+      for (const change of catalogChanges) {
+        if (change.type === "add" && !catalog.includes(change.name)) catalog.push(change.name);
+        if (change.type === "remove") catalog = catalog.filter(name => name !== change.name);
+        if (change.type === "rename") catalog = catalog.map(name => name === change.name ? change.value : name);
+      }
+    }
+    return route.fulfill({ json: savedProperty });
+  });
+  await page.route("**/api/properties/pg-amenities/pricing", route => route.fulfill({ json: { rates: [] } }));
+  await page.route("**/api/properties/pg-amenities/notices", route => route.fulfill({ json: [] }));
+  await page.goto("/?page=Rates%20%26%20notices");
+
+  const form = page.locator("#propertySettingsForm");
+  await expect(page.getByRole("heading", { name: "Make every detail feel right." })).toBeVisible();
+  await expect(page.locator("#ratesPagePropertyName")).toHaveText("The Amber House");
+  await expect(page.locator("#ratesPagePublishStatus")).toHaveText("Private draft");
+  await page.getByRole("button", { name: /Stay & pricing/ }).click();
+  await expect(page.locator("#ratesPricing")).toBeInViewport();
+  await page.getByRole("button", { name: /Resident notices/ }).click();
+  await expect(page.locator("#ratesNotices")).toBeInViewport();
+  await page.locator("#ratesProfile").scrollIntoViewIfNeeded();
+  await expect(form.getByLabel("Housekeeping", { exact: true })).toBeChecked();
+  await expect(form.getByLabel("Laundry Service", { exact: true })).toBeChecked();
+  await expect(form.getByLabel("Shared Gym", { exact: true })).not.toBeChecked();
+  await expect(form.locator(".amenity-option").filter({ hasText: "Shared Gym" }).locator(".icon-gym")).toBeVisible();
+  await expect(form.getByLabel("Other amenities")).toHaveValue("");
+  await expect(form.getByLabel("Roof garden", { exact: true })).toBeChecked();
+  await expect(form.locator(".amenity-option").filter({ hasText: "Roof garden" }).locator(".amenity-scope")).toHaveText("PG only");
+  await form.getByLabel("Laundry Service", { exact: true }).uncheck();
+  await form.getByLabel("Wi-Fi", { exact: true }).check();
+  await form.getByLabel("Other amenities").fill("Roof garden\nMusic room\nWi-Fi");
+  await form.getByRole("button", { name: "Add to amenities" }).click();
+  await expect(form.getByLabel("Music room", { exact: true })).toBeChecked();
+  await expect(form.getByLabel("Roof garden", { exact: true })).toBeChecked();
+  await expect(form.locator(".amenity-option").filter({ hasText: "Roof garden" }).locator(".icon-garden")).toBeVisible();
+  await expect(form.getByLabel("Other amenities")).toHaveValue("");
+  await expect(form.getByLabel("Wi-Fi", { exact: true })).toHaveCount(1);
+  const save = page.waitForRequest(request => request.method() === "PATCH" && request.url().endsWith("/api/properties/pg-amenities"));
+  await form.getByRole("button", { name: "Save PG profile" }).click();
+  const savedAmenities = (await save).postDataJSON().amenities;
+  expect(savedAmenities).toHaveLength(4);
+  expect(savedAmenities).toEqual(expect.arrayContaining(["- Housekeeping", "Roof garden", "Wi-Fi", "Music room"]));
+  await expect(form.getByLabel("Housekeeping", { exact: true })).toBeChecked();
+  await expect(form.getByLabel("Wi-Fi", { exact: true })).toBeChecked();
+  await expect(form.getByLabel("Roof garden", { exact: true })).toBeChecked();
+  await expect(form.getByLabel("Music room", { exact: true })).toBeChecked();
+  await form.getByLabel("Music room", { exact: true }).uncheck();
+  const secondSave = page.waitForRequest(request => request.method() === "PATCH" && request.url().endsWith("/api/properties/pg-amenities"));
+  await form.getByRole("button", { name: "Save PG profile" }).click();
+  expect((await secondSave).postDataJSON().amenities).not.toContain("Music room");
+  await expect(form.getByLabel("Music room", { exact: true })).not.toBeChecked();
+  await page.reload();
+  await expect(form.getByLabel("Music room", { exact: true })).not.toBeChecked();
+  ownerName = "Another Owner";
+  savedProperty = { ...savedProperty, amenities: [] };
+  await page.reload();
+  await expect(form.getByLabel("Music room", { exact: true })).not.toBeChecked();
+  await form.getByLabel("Music room", { exact: true }).check();
+  await expect(form.getByLabel("Roof garden", { exact: true })).not.toBeChecked();
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});
+
+test("editing and removing shared amenities changes only the current property", async ({ page }) => {
+  let catalog = ["Wi-Fi", "Laundry Service"];
+  let currentOwner = 0;
+  const properties = [0, 1].map(() => ({
+    ...property, id: "pg-edit", capacity: 12, occupied: 0, active: true, published: false,
+    amenities: ["Wi-Fi", "Laundry"], houseRules: []
+  }));
+  await page.route("**/api/auth/session", route => route.fulfill({ json: {
+    user: { role: "owner", status: "active", fullName: `Owner ${currentOwner}`, email: "owner@example.com" }, csrfToken: "test"
+  } }));
+  await page.route("**/api/dashboard**", route => route.fulfill({ json: dashboard }));
+  await page.route("**/api/leads", route => route.fulfill({ json: [] }));
+  await page.route("**/api/amenities", route => route.fulfill({ json: catalog }));
+  await page.route("**/api/properties", route => route.fulfill({ json: [properties[currentOwner]] }));
+  await page.route("**/api/properties/pg-edit", route => {
+    if (route.request().method() === "PATCH") {
+      const { catalogChanges, ...profile } = route.request().postDataJSON();
+      properties[currentOwner] = { ...properties[currentOwner], ...profile };
+      for (const change of catalogChanges) {
+        if (change.type === "remove") catalog = catalog.filter(name => name !== change.name);
+        if (change.type === "rename") catalog = catalog.map(name => name === change.name ? change.value : name);
+        if (change.type === "add" && !catalog.includes(change.name)) catalog.push(change.name);
+      }
+    }
+    return route.fulfill({ json: properties[currentOwner] });
+  });
+  await page.route("**/api/properties/pg-edit/pricing", route => route.fulfill({ json: { rates: [] } }));
+  await page.route("**/api/properties/pg-edit/notices", route => route.fulfill({ json: [] }));
+  await page.goto("/?page=Rates%20%26%20notices");
+
+  const form = page.locator("#propertySettingsForm");
+  await form.getByRole("button", { name: "Edit Laundry Service" }).click();
+  await form.getByLabel("Amenity name").fill("Wi-Fi");
+  await form.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.locator("#toast")).toContainText("already exists");
+  await form.getByLabel("Amenity name").fill("Laundry room");
+  await form.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(form.getByLabel("Laundry room", { exact: true })).toBeChecked();
+  await expect(form.locator(".amenity-option").filter({ hasText: "Laundry room" }).locator(".icon-laundry")).toBeVisible();
+  await form.getByRole("button", { name: "Remove Wi-Fi" }).click();
+  await expect(page.locator("#confirmDialog")).toContainText("other properties keep theirs");
+  await page.locator("#confirmDialogAccept").click();
+  const firstSave = page.waitForRequest(request => request.method() === "PATCH" && request.url().endsWith("/api/properties/pg-edit"));
+  await form.getByRole("button", { name: "Save PG profile" }).click();
+  const firstPayload = (await firstSave).postDataJSON();
+  expect(firstPayload.amenities).toEqual(["Laundry room"]);
+  expect(firstPayload.catalogChanges).toEqual([
+    { type: "remove", name: "Wi-Fi" },
+    { type: "rename", name: "Laundry Service", value: "Laundry room" }
+  ]);
+  await expect(form.getByLabel("Laundry room", { exact: true })).toBeChecked();
+  await expect(form.getByLabel("Wi-Fi", { exact: true })).toHaveCount(0);
+
+  currentOwner = 1;
+  await page.reload();
+  await expect(form.getByLabel("Other amenities")).toHaveValue("");
+  await expect(form.getByLabel("Wi-Fi", { exact: true })).toBeChecked();
+  await expect(form.getByLabel("Laundry", { exact: true })).toBeChecked();
+  await expect(form.getByLabel("Laundry room", { exact: true })).not.toBeChecked();
+  const secondSave = page.waitForRequest(request => request.method() === "PATCH" && request.url().endsWith("/api/properties/pg-edit"));
+  await form.getByRole("button", { name: "Save PG profile" }).click();
+  const secondPayload = (await secondSave).postDataJSON();
+  expect(secondPayload.amenities).toEqual(["Wi-Fi", "Laundry"]);
+  expect(secondPayload.catalogChanges).toEqual([]);
+  await page.reload();
+  await expect(form.getByLabel("Wi-Fi", { exact: true })).toBeChecked();
+  await expect(form.getByLabel("Laundry", { exact: true })).toBeChecked();
+  await expect(form.getByLabel("Other amenities")).toHaveValue("");
+  await form.getByRole("button", { name: "Edit Laundry", exact: true }).click();
+  await form.getByLabel("Amenity name").fill("Laundry corner");
+  await form.getByRole("button", { name: "Save", exact: true }).click();
+  await form.getByRole("button", { name: "Remove Wi-Fi" }).click();
+  await expect(page.locator("#confirmDialog")).toContainText("from this PG");
+  await page.locator("#confirmDialogAccept").click();
+  const thirdSave = page.waitForRequest(request => request.method() === "PATCH" && request.url().endsWith("/api/properties/pg-edit"));
+  await form.getByRole("button", { name: "Save PG profile" }).click();
+  const thirdPayload = (await thirdSave).postDataJSON();
+  expect(thirdPayload.amenities).toEqual(["Laundry corner"]);
+  expect(thirdPayload.catalogChanges).toEqual([]);
+  await expect(form.getByLabel("Laundry corner", { exact: true })).toBeChecked();
+  expect(catalog).toEqual(["Laundry room"]);
+  const box = await form.getByLabel("Other amenities").boundingBox();
+  expect(box.height).toBeLessThanOrEqual(50);
+  await expect(page.getByRole("heading", { name: "Make every detail feel right." })).toBeVisible();
+});
+
+test("listings display matching amenity icons and a fallback for custom names", async ({ page }) => {
+  const listing = { ...property, amenities: ["Wi-Fi", "Laundry", "Roof garden", "Art studio"] };
+  await page.route("**/api/public/properties**", route => route.fulfill({
+    json: new URL(route.request().url()).pathname.endsWith("/test-place") ? listing : [listing]
+  }));
+  await page.goto("/#home");
+  const card = page.locator(".public-property-card .amenity-list");
+  await expect(card.locator("span").filter({ hasText: "Wi-Fi" }).locator(".icon-wifi")).toBeVisible();
+  await expect(card.locator("span").filter({ hasText: "Laundry" }).locator(".icon-laundry")).toBeVisible();
+  await expect(card.locator("span").filter({ hasText: "Roof garden" }).locator(".icon-garden")).toBeVisible();
+  await expect(card.locator("span").filter({ hasText: "Art studio" }).locator(".icon-plus")).toBeVisible();
+  await page.getByRole("button", { name: "See prices & details" }).click();
+  const details = page.locator(".public-detail-header .amenity-list");
+  await expect(details.locator(".icon-wifi")).toBeVisible();
+  await expect(details.locator(".icon-laundry")).toBeVisible();
+  await expect(details.locator(".icon-garden")).toBeVisible();
+  await expect(details.locator(".icon-plus")).toBeVisible();
+});
+
 test("property switcher, quick guide and profile use existing workspace actions", async ({ page }) => {
   const properties = [
     { id: "pg-one", name: "Willow House", location: "Baner", city: "Pune", description: "", capacity: 12, occupied: 4, rates: [], active: true, published: false },
@@ -187,7 +373,7 @@ test("owner overview summary cards show live inventory and navigate to their sec
       { name: "Diya", initials: "D", action: "sent an enquiry", detail: "Maple Residency · Website", time: "2h ago", amount: "Lost", color: "peach" },
       { name: "Mira", initials: "M", action: "sent an enquiry", detail: "The Fern · Manual entry", time: "3h ago", amount: "New enquiry", color: "lavender" }
     ],
-    summary: { totalProperties: 3, totalBeds: 216, occupiedBeds: 126, availableBeds: 90, rentCollected: 107100 },
+    summary: { totalProperties: 1, totalBeds: 216, occupiedBeds: 126, availableBeds: 90, rentCollected: 107100 },
     filters: { month: "2026-12", year: 2026 },
     analytics: { monthly: [], propertyPerformance: [], tenantPayments: [], upcomingCheckIns: [], openRequests: [], recentTransactions: [] }
   } }));
@@ -609,6 +795,8 @@ test("resident dashboard prioritizes rent and keeps its actions usable on mobile
   await expect(page.locator("#breadcrumbCurrent")).toHaveText("Room details");
   await expect(page.locator("#resident-room-details")).toBeVisible();
   await expect(page.locator("#resident-room-details")).toContainText("Bed 2");
+  await expect(page.locator("#resident-room-details .icon-wifi")).toBeVisible();
+  await expect(page.locator("#resident-room-details .icon-laundry")).toBeVisible();
   await page.locator('.nav-link[data-page="Rent & payments"]').click();
   await expect(page.locator("#breadcrumbCurrent")).toHaveText("Rent & payments");
   await expect(page.locator(".payment-history")).toBeVisible();
@@ -688,6 +876,7 @@ test("lead inbox summarizes the pipeline and color-codes each status", async ({ 
   await page.locator('.nav-link[data-page="Bookings & leads"]').click();
   await expect(page.locator(".lead-inbox-summary")).toContainText("5");
   await expect(page.locator(".lead-inbox-summary")).toContainText("3");
+  await expect.poll(() => page.locator(".inbox-table-wrap").evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
   for (const [status, color] of [
     ["New enquiry", "rgb(70, 101, 150)"],
     ["Follow-up", "rgb(138, 93, 50)"],

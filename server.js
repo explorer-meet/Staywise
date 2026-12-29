@@ -18,13 +18,19 @@ const MIME_TYPES = {
 const LEAD_STATUSES = ["New enquiry", "Follow-up", "Visit scheduled", "Booking", "Lost"];
 const RATE_IDS = ["day-with-food", "day-without-food", "month-with-food", "month-without-food"];
 function rateVariants(sharingTypes) {
-  return [...new Set(sharingTypes)].sort((a, b) => a - b).flatMap(sharingType => RATE_IDS.map(baseId => ({
-    id: sharingType === 1 ? baseId : `${sharingType}-${baseId}`,
-    sharingType,
-    baseId,
-    period: baseId.startsWith("day-") ? "day" : "month",
-    foodIncluded: baseId.endsWith("with-food")
-  })));
+  return [...new Set(sharingTypes)].sort((a, b) => a - b).flatMap(sharingType =>
+    [false, true].flatMap(airConditioned => RATE_IDS.map(baseId => {
+      const prefix = `${sharingType === 1 ? "" : `${sharingType}-`}${airConditioned ? "ac-" : ""}`;
+      return {
+        id: `${prefix}${baseId}`,
+        sharingType,
+        baseId,
+        period: baseId.startsWith("day-") ? "day" : "month",
+        foodIncluded: baseId.endsWith("with-food"),
+        airConditioned
+      };
+    }))
+  );
 }
 
 function propertyPricingSharingTypes(property) {
@@ -120,7 +126,7 @@ function validateRatePlans(rates, sharingTypes) {
   const variants = rateVariants(sharingTypes);
   if (!variants.length) return "Add room beds in Properties before configuring sharing-wise prices.";
   if (!Array.isArray(rates) || rates.length !== variants.length) {
-    return "Provide prices for all meal and stay options across the configured room-sharing types.";
+    return "Provide prices for all stay, meal, AC and room-sharing options.";
   }
   const ids = new Set();
   for (const rate of rates) {
@@ -132,10 +138,11 @@ function validateRatePlans(rates, sharingTypes) {
     if (!Number.isSafeInteger(rate.deposit) || rate.deposit < 0 || rate.deposit > 500000) return `Enter a valid deposit for ${rate.id} (₹0–₹5,00,000).`;
     if (!Number.isInteger(rate.minimumStay) || rate.minimumStay < 1 || rate.minimumStay > 365) return `Minimum stay for ${rate.id} must be 1–365 days/months.`;
     if (rate.foodIncluded !== variant.foodIncluded) return `Food inclusion does not match ${rate.id}.`;
+    if (rate.airConditioned !== variant.airConditioned) return `AC status does not match ${rate.id}.`;
     if (rate.period !== variant.period) return `Billing period does not match ${rate.id}.`;
     if (rate.enabled && rate.foodIncluded && !cleanText(rate.foodDetails, 200)) return `Describe the included meals for ${rate.id}.`;
   }
-  if (ids.size !== variants.length) return "All configured sharing, stay and meal options must be present.";
+  if (ids.size !== variants.length) return "All configured sharing, stay, meal and AC options must be present.";
   if (!rates.some(rate => rate.enabled)) return "At least one rate option must be available.";
   return null;
 }
@@ -833,8 +840,9 @@ async function handleApi(request, response, url) {
   }
 
   if (user.role === "owner" && user.status === "pending_review") {
-    const draftPaths = pathname === "/api/dashboard" || pathname === "/api/properties" ||
+    const draftPaths = pathname === "/api/dashboard" || pathname === "/api/properties" || pathname === "/api/amenities" ||
       /^\/api\/properties\/[a-z0-9-]+(?:\/(?:pricing|notices|rooms(?:\/[0-9a-f-]+\/beds)?))?$/i.test(pathname) ||
+      /^\/api\/properties\/[a-z0-9-]+\/mess-menus$/i.test(pathname) ||
       /^\/api\/property-(?:rooms|beds)\/[0-9a-f-]+$/i.test(pathname) ||
       /^\/api\/notices\/[0-9a-f-]+$/i.test(pathname);
     if (!draftPaths) return sendJson(response, 403, { error: "Your owner account is awaiting platform review. You can prepare private PG drafts until approved." });
@@ -845,13 +853,17 @@ async function handleApi(request, response, url) {
     return sendJson(response, 403, { error: "This staff account is inactive." });
   }
   const data = user.role === "admin"
-    ? { properties: [], notices: [], stays: [], stay: null, stayRequests: [], serviceRequests: [], staff: [] }
+    ? { properties: [], notices: [], messMenus: [], stays: [], stay: null, stayRequests: [], serviceRequests: [], staff: [] }
     : await database.loadBusiness(user.role === "resident"
       ? { residentUserId: user.id }
       : user.role === "staff"
         ? { staffUserId: user.id, organizationId: user.organizationId }
         : { organizationId: user.organizationId });
-  const saveBusiness = () => database.saveBusiness(data, user.organizationId || data.properties[0]?.organizationId);
+  const saveBusiness = (catalogChanges = []) => database.saveBusiness(data, user.organizationId || data.properties[0]?.organizationId, catalogChanges);
+
+  if (method === "GET" && pathname === "/api/amenities") {
+    return sendJson(response, 200, await database.listAmenityCatalog());
+  }
 
   if (method === "GET" && pathname === "/api/dashboard") {
     const filters = parseDashboardFilters(url);
@@ -1056,9 +1068,11 @@ async function handleApi(request, response, url) {
     const paymentDate = cleanText(body.date, 10);
     const type = cleanText(body.type, 20);
     const status = cleanText(body.status, 20);
+    const paymentMethod = cleanText(body.paymentMethod || "manual", 30);
     if (!Number.isSafeInteger(amount) || amount < 1 || amount > 100000000 || !validDate(paymentDate) ||
-        !["rent", "deposit", "other"].includes(type) || !["Paid", "Pending"].includes(status)) {
-      return sendJson(response, 400, { error: "Enter a valid payment amount, date, type and status." });
+        !["rent", "deposit", "other"].includes(type) || !["Paid", "Pending"].includes(status) ||
+        !["cash", "upi", "bank_transfer", "card", "other", "manual"].includes(paymentMethod)) {
+      return sendJson(response, 400, { error: "Enter a valid payment amount, date, type, status and payment method." });
     }
     if (status === "Paid" && paymentDate > new Date().toISOString().slice(0, 10)) {
       return sendJson(response, 400, { error: "A paid transaction cannot be dated in the future." });
@@ -1073,6 +1087,7 @@ async function handleApi(request, response, url) {
       amount,
       status,
       type,
+      paymentMethod,
       recordedBy: user.id
     };
     await database.recordPayment(payment);
@@ -1435,6 +1450,12 @@ async function handleApi(request, response, url) {
     if (body.published === true && property.active === false && body.active !== true) return sendJson(response, 409, { error: "Activate this property before publishing it." });
     if (body.published === true && !property.rates.some(rate => rate.enabled)) return sendJson(response, 409, { error: "Enable and save at least one rate before publishing this PG." });
     if (body.amenities !== undefined && (!Array.isArray(body.amenities) || body.amenities.length > 30 || body.amenities.some(item => typeof item !== "string" || !item.trim() || item.trim().length > 60))) return sendJson(response, 400, { error: "Provide up to 30 non-empty amenities (maximum 60 characters each)." });
+    if (body.catalogChanges !== undefined && (!Array.isArray(body.catalogChanges) || body.catalogChanges.length > 100 ||
+      body.catalogChanges.some(change => !change || typeof change !== "object" || !["add", "rename", "remove"].includes(change.type) ||
+        typeof change.name !== "string" || !change.name.trim() || change.name.trim().length > 60 ||
+        (change.type === "rename" && (typeof change.value !== "string" || !change.value.trim() || change.value.trim().length > 60))))) {
+      return sendJson(response, 400, { error: "Provide valid shared amenity changes (maximum 60 characters per name)." });
+    }
     if (body.houseRules !== undefined && (!Array.isArray(body.houseRules) || body.houseRules.length > 30 || body.houseRules.some(item => typeof item !== "string" || !item.trim() || item.trim().length > 200))) return sendJson(response, 400, { error: "Provide up to 30 non-empty house rules (maximum 200 characters each)." });
     for (const key of ["name", "location", "city", "description"]) if (body[key] !== undefined) property[key] = body[key].trim();
     if (body.capacity !== undefined) property.capacity = body.capacity;
@@ -1444,9 +1465,15 @@ async function handleApi(request, response, url) {
       property.active = body.active;
       if (!body.active) property.published = false;
     }
+    const previousAmenities = property.amenities;
     if (body.amenities !== undefined) property.amenities = body.amenities.map(item => cleanText(item, 60));
     if (body.houseRules !== undefined) property.houseRules = body.houseRules.map(item => cleanText(item, 200));
-    await saveBusiness();
+    const catalogChanges = body.catalogChanges !== undefined
+      ? body.catalogChanges.map(change => ({ type: change.type, name: change.name.trim(), ...(change.type === "rename" ? { value: change.value.trim() } : {}) }))
+      : body.amenities === undefined ? [] : property.amenities
+        .filter(name => !previousAmenities.some(previous => previous.toLowerCase() === name.toLowerCase()))
+        .map(name => ({ type: "add", name }));
+    await saveBusiness(catalogChanges);
     return sendJson(response, 200, property);
   }
 
@@ -1471,9 +1498,10 @@ async function handleApi(request, response, url) {
       return {
       id: rate.id,
       sharingType: variant.sharingType,
-      label: variant.period === "day" ? "Day stay" : "Monthly stay",
+      label: `${variant.period === "day" ? "Day stay" : "Monthly stay"} · ${variant.airConditioned ? "AC" : "Non-AC"}`,
       period: variant.period,
       foodIncluded: variant.foodIncluded,
+      airConditioned: variant.airConditioned,
       enabled: rate.enabled,
       price: rate.price,
       deposit: rate.deposit,
@@ -1488,6 +1516,79 @@ async function handleApi(request, response, url) {
     ];
     await saveBusiness();
     return sendJson(response, 200, { propertyId: property.id, sharingTypes, rates: updatedRates });
+  }
+
+  const propertyMessMenusMatch = pathname.match(/^\/api\/properties\/([a-z0-9-]+)\/mess-menus$/i);
+  if (propertyMessMenusMatch) {
+    if (user.role !== "owner") return sendJson(response, 403, { error: "Only property owners can manage mess menus." });
+    const property = getProperty(data, propertyMessMenusMatch[1]);
+    if (!property) return sendJson(response, 404, { error: "Property not found." });
+    if (method === "GET") {
+      return sendJson(response, 200, data.messMenus.filter(menu => menu.propertyId === property.id).sort((a, b) => a.date.localeCompare(b.date)));
+    }
+    if (method === "POST") {
+      const body = await readBody(request);
+      if (!Array.isArray(body.menus) || body.menus.length < 1 || body.menus.length > 31) {
+        return sendJson(response, 400, { error: "Provide menus for 1 to 31 dates." });
+      }
+      const seenDates = new Set();
+      const normalizedMenus = [];
+      for (const menu of body.menus) {
+        if (!menu || typeof menu !== "object" || Array.isArray(menu) || !validDate(menu.date) || seenDates.has(menu.date)) {
+          return sendJson(response, 400, { error: "Each menu needs a unique, valid date." });
+        }
+        seenDates.add(menu.date);
+        const fields = ["breakfast", "lunch", "eveningSnacks", "dinner"];
+        if (fields.some(field => menu[field] !== undefined && typeof menu[field] !== "string")) {
+          return sendJson(response, 400, { error: "Meal details must be text." });
+        }
+        if (fields.some(field => typeof menu[field] === "string" && menu[field].length > 500)) {
+          return sendJson(response, 400, { error: "Each meal description must be 500 characters or fewer." });
+        }
+        if (menu.occasion !== undefined && typeof menu.occasion !== "string") {
+          return sendJson(response, 400, { error: "Occasion must be text." });
+        }
+        if (typeof menu.occasion === "string" && menu.occasion.length > 120) {
+          return sendJson(response, 400, { error: "Occasion must be 120 characters or fewer." });
+        }
+        const nextMenu = {
+          propertyId: property.id,
+          date: menu.date,
+          occasion: cleanText(menu.occasion, 120),
+          breakfast: cleanText(menu.breakfast, 500),
+          lunch: cleanText(menu.lunch, 500),
+          eveningSnacks: cleanText(menu.eveningSnacks, 500),
+          dinner: cleanText(menu.dinner, 500),
+          updatedAt: new Date().toISOString()
+        };
+        if (!fields.some(field => nextMenu[field].length) && !nextMenu.occasion) {
+          return sendJson(response, 400, { error: "Add at least one meal or an occasion." });
+        }
+        normalizedMenus.push(nextMenu);
+      }
+      for (const nextMenu of normalizedMenus) {
+        const existingIndex = data.messMenus.findIndex(menu => menu.propertyId === property.id && menu.date === nextMenu.date);
+        if (existingIndex < 0) data.messMenus.push(nextMenu);
+        else data.messMenus[existingIndex] = nextMenu;
+      }
+      const dateDescription = normalizedMenus.length === 1
+        ? new Date(`${normalizedMenus[0].date}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" })
+        : `${normalizedMenus.length} menu dates`;
+      const now = new Date().toISOString();
+      data.notices.push({
+        id: randomUUID(),
+        propertyId: property.id,
+        title: "Mess menu updated",
+        body: `The mess menu for ${dateDescription} has been updated. Open Food in your resident app to see breakfast, lunch, evening snacks and dinner.`,
+        audience: "current-residents",
+        status: "published",
+        createdAt: now,
+        updatedAt: now
+      });
+      await saveBusiness();
+      return sendJson(response, 200, { menus: normalizedMenus, updatedCount: normalizedMenus.length, residentNoticePublished: true });
+    }
+    return sendJson(response, 405, { error: "Method not allowed." });
   }
 
   const propertyNoticesMatch = pathname.match(/^\/api\/properties\/([a-z0-9-]+)\/notices$/i);
@@ -1804,6 +1905,7 @@ async function handleApi(request, response, url) {
       },
       property: { id: property.id, name: property.name, location: property.location, amenities: property.amenities, houseRules: property.houseRules },
       plan,
+      messMenus: data.messMenus.filter(menu => menu.propertyId === property.id && menu.date >= new Date().toISOString().slice(0, 10)).sort((a, b) => a.date.localeCompare(b.date)).slice(0, 31),
       notices: data.notices.filter(notice => notice.propertyId === property.id && notice.status === "published" && ["all-residents", "current-residents"].includes(notice.audience)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
       serviceRequests: data.serviceRequests.filter(item => item.stayId === data.stay.id).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map(ticket => serviceRequestView(ticket, data))
     });

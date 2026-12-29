@@ -18,7 +18,7 @@ const foreignPropertyId = randomUUID();
 const stayId = randomUUID();
 const paymentId = randomUUID();
 const expenseId = randomUUID();
-const rateId = "monthly-test-rate";
+const rateId = "month-without-food";
 let connection;
 let createdPaymentId;
 let createdExpenseId;
@@ -115,6 +115,8 @@ test.afterAll(async () => {
       if (createdPaymentId) await connection.execute("DELETE FROM stay_payment_history WHERE id = ?", [createdPaymentId]);
       await connection.execute("DELETE FROM stays WHERE id = ?", [stayId]);
       await connection.execute("DELETE FROM residents WHERE id = ?", [residentProfileId]);
+      await connection.execute("DELETE FROM notices WHERE property_id = ? AND title = 'Mess menu updated'", [propertyId]);
+      await connection.execute("DELETE FROM mess_menus WHERE property_id = ?", [propertyId]);
       await connection.execute("DELETE FROM pricing_options WHERE property_id = ?", [propertyId]);
       await connection.execute("DELETE FROM properties WHERE id IN (?, ?, ?)", [propertyId, emptyPropertyId, foreignPropertyId]);
       await connection.execute("DELETE FROM users WHERE id IN (?, ?)", [ownerId, residentId]);
@@ -127,6 +129,68 @@ test.afterAll(async () => {
   } finally {
     await connection.end();
   }
+});
+
+test("owner can publish weekly mess menus and residents can see menu notices", async ({ page }) => {
+  await page.goto("/?auth=login");
+  await page.locator("#authForm").getByLabel("Email address").fill(ownerEmail);
+  await page.locator('#authForm input[name="password"]').fill(ownerPassword);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.locator("#app")).toBeVisible();
+  await expect(page.locator("#dashboardInsights")).toBeVisible();
+  await page.locator('.nav-link[data-page="Mess menu"]').click();
+  await expect(page.locator("#messMenuForm")).toBeVisible();
+  await expect(page.locator("#messMenuProperty option")).toHaveCount(2);
+  await page.locator("#messMenuProperty").selectOption(propertyId);
+  const menuDate = new Date();
+  menuDate.setUTCDate(menuDate.getUTCDate() + 1);
+  const dateValue = menuDate.toISOString().slice(0, 10);
+  const weekStart = new Date(menuDate);
+  weekStart.setUTCDate(weekStart.getUTCDate() - ((weekStart.getUTCDay() + 6) % 7));
+  const weekStartValue = weekStart.toISOString().slice(0, 10);
+  const weekEnd = new Date(weekStart);
+  weekEnd.setUTCDate(weekEnd.getUTCDate() + 6);
+  const weekEndValue = weekEnd.toISOString().slice(0, 10);
+  const form = page.locator("#messMenuForm");
+  await form.locator('[name="menuDate"]').fill(dateValue);
+  await form.locator('[name="occasion"]').fill("E2E festival special");
+  await form.locator('[name="breakfast"]').fill("E2E breakfast");
+  await form.locator('[name="lunch"]').fill("E2E special lunch");
+  await form.locator('[name="eveningSnacks"]').fill("E2E snacks");
+  await form.locator('[name="dinner"]').fill("E2E dinner");
+  await form.locator('[name="repeat"]').selectOption("week");
+  await form.getByRole("button", { name: /Save menu/ }).click();
+  await expect(page.locator("#toast")).toContainText("A resident notice was published");
+  await expect(page.locator("#messMenuSchedule")).toContainText("E2E special lunch");
+  await page.locator('[data-menu-view="weekly"]').click();
+  await expect(page.locator("#messMenuSchedule")).toContainText("E2E festival special");
+  await page.locator(`[data-edit-menu-date="${dateValue}"]`).click();
+  await form.locator('[name="lunch"]').fill("E2E updated lunch");
+  await form.locator('[name="repeat"]').selectOption("date");
+  await form.getByRole("button", { name: /Save menu/ }).click();
+  await expect(page.locator("#toast")).toContainText("A resident notice was published");
+  await expect(page.locator("#messMenuSchedule")).toContainText("E2E updated lunch");
+  const [savedMenus] = await connection.execute(
+    "SELECT COUNT(*) AS count FROM mess_menus WHERE property_id = ? AND menu_date BETWEEN ? AND ?",
+    [propertyId, weekStartValue, weekEndValue]
+  );
+  expect(Number(savedMenus[0].count)).toBe(7);
+  const residentContext = await page.context().browser().newContext();
+  const residentPage = await residentContext.newPage();
+  await residentPage.goto("/?auth=login");
+  await residentPage.locator("#authForm").getByLabel("Email address").fill(`resident-${residentId}@staywise.test`);
+  await residentPage.locator('#authForm input[name="password"]').fill(ownerPassword);
+  await residentPage.getByRole("button", { name: "Sign in" }).click();
+  await expect(residentPage.locator("#app")).toBeVisible();
+  await residentPage.locator("#residentServicesToggle").click();
+  await residentPage.locator('.nav-link[data-page="Food"]').click();
+  await expect(residentPage.locator("#moduleContent")).toContainText("E2E updated lunch");
+  const residentMenuMeals = residentPage.locator(".resident-mess-menu-day").first().locator(".resident-mess-meals");
+  await expect(residentMenuMeals.locator(".resident-mess-meal")).toHaveCount(4);
+  await expect(residentMenuMeals.locator(".resident-mess-meal strong")).toHaveText(["Breakfast", "Lunch", "Evening snacks", "Dinner"]);
+  await residentPage.locator('.nav-link[data-page="Resident app"]').click();
+  await expect(residentPage.locator("#moduleContent")).toContainText("Mess menu updated");
+  await residentContext.close();
 });
 
 test("owner can correct records, manage stays and safely manage properties", async ({ page }, testInfo) => {
@@ -452,6 +516,10 @@ test("owner can correct records, manage stays and safely manage properties", asy
   await expect(dailyMealToggle).not.toBeChecked();
   await expect(dailyMealToggle.locator("xpath=..")).toHaveText("Meals");
   await expect(dailyMealToggle.locator("xpath=..").locator("small")).toHaveCount(0);
+  const dailyAcToggle = page.locator('[data-ac-toggle="day"]');
+  await expect(dailyAcToggle).not.toBeChecked();
+  await expect(page.locator('[data-rate-id="3-day-without-food"]')).toBeVisible();
+  await expect(page.locator('[data-rate-id="3-ac-day-without-food"]')).toBeHidden();
   const dailyNoMealRate = page.locator('[data-rate-id="3-day-without-food"]');
   await expect(dailyNoMealRate.locator('[name="price"]')).toHaveAttribute("placeholder", "0");
   await expect(dailyNoMealRate.locator('[name="deposit"]')).toHaveCSS("min-height", "44px");
@@ -465,6 +533,16 @@ test("owner can correct records, manage stays and safely manage properties", asy
   await dailyMealRate.locator('[name="enabled"]').check();
   await dailyMealRate.locator("details").evaluate(details => { details.open = true; });
   await dailyMealRate.locator('[name="foodDetails"]').fill("Breakfast and dinner");
+  await dailyAcToggle.check();
+  await expect(page.locator('[data-rate-id="3-day-without-food"]')).toBeHidden();
+  const dailyAcRate = page.locator('[data-rate-id="3-ac-day-with-food"]');
+  await expect(dailyAcRate).toBeVisible();
+  await dailyAcRate.locator('[name="price"]').fill("13000");
+  await dailyAcRate.locator('[name="enabled"]').check();
+  await dailyAcRate.locator('[name="foodDetails"]').fill("Breakfast and dinner");
+  await dailyAcToggle.uncheck();
+  await expect(dailyNoMealRate).toBeVisible();
+  await expect(dailyNoMealRate.locator('[name="price"]')).toHaveValue("9000");
   await dailyMealToggle.locator("xpath=..").click();
   await expect(dailyMealToggle).not.toBeChecked();
   await expect(dailyMealRate.locator('[name="price"]')).toHaveValue("11000");
@@ -473,16 +551,27 @@ test("owner can correct records, manage stays and safely manage properties", asy
   const monthlyThreeShareRate = page.locator('[data-rate-id="3-month-without-food"]');
   await monthlyThreeShareRate.locator('[name="price"]').fill("21000");
   await monthlyThreeShareRate.locator('[name="enabled"]').check();
+  const monthlyAcToggle = page.locator('[data-ac-toggle="month"]');
+  await monthlyAcToggle.check();
+  const monthlyAcRate = page.locator('[data-rate-id="3-ac-month-without-food"]');
+  await expect(monthlyAcRate).toBeVisible();
+  await monthlyAcRate.locator('[name="price"]').fill("24000");
+  await monthlyAcRate.locator('[name="enabled"]').check();
+  await monthlyAcToggle.uncheck();
+  await expect(monthlyThreeShareRate).toBeVisible();
+  await expect(monthlyThreeShareRate.locator('[name="price"]')).toHaveValue("21000");
   await page.locator("#ratesForm").getByRole("button", { name: "Save pricing" }).click();
   await expect(page.locator("#toast")).toContainText("Pricing saved");
   const [savedRateRows] = await connection.execute(
-    "SELECT rate_id, price, enabled FROM pricing_options WHERE property_id = ?",
+    "SELECT rate_id, price, enabled, air_conditioned FROM pricing_options WHERE property_id = ?",
     [propertyId]
   );
-  expect(savedRateRows).toHaveLength(8);
-  expect(savedRateRows).toContainEqual(expect.objectContaining({ rate_id: "3-day-without-food", price: 9000, enabled: 1 }));
+  expect(savedRateRows).toHaveLength(16);
+  expect(savedRateRows).toContainEqual(expect.objectContaining({ rate_id: "3-day-without-food", price: 9000, enabled: 1, air_conditioned: 0 }));
   expect(savedRateRows).toContainEqual(expect.objectContaining({ rate_id: "3-day-with-food", price: 11000, enabled: 1 }));
   expect(savedRateRows).toContainEqual(expect.objectContaining({ rate_id: "3-month-without-food", price: 21000, enabled: 1 }));
+  expect(savedRateRows).toContainEqual(expect.objectContaining({ rate_id: "3-ac-day-with-food", price: 13000, enabled: 1, air_conditioned: 1 }));
+  expect(savedRateRows).toContainEqual(expect.objectContaining({ rate_id: "3-ac-month-without-food", price: 24000, enabled: 1, air_conditioned: 1 }));
   const publishProperty = await page.evaluate(async property => {
     const response = await fetch(`/api/properties/${encodeURIComponent(property)}`, {
       method: "PATCH",
@@ -500,6 +589,8 @@ test("owner can correct records, manage stays and safely manage properties", asy
   await page.locator("#publicSharingType").selectOption("3");
   await expect(page.locator(".public-rates")).toContainText("Monthly Stay");
   await expect(page.locator(".public-rates")).toContainText("₹21,000");
+  await expect(page.locator(".public-rates")).toContainText("AC");
+  await expect(page.locator(".public-rates")).toContainText("Non-AC");
   await expect(page.locator(".public-rate input[type='number']")).toHaveCount(0);
   await page.locator('.nav-link[data-page="Properties"]').click();
   await page.locator("#propertySelect").selectOption(propertyId);

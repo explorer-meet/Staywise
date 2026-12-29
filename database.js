@@ -9,13 +9,19 @@ const BASE_RATE_IDS = ["day-with-food", "day-without-food", "month-with-food", "
 let pool;
 
 function rateOptions(sharingTypes) {
-  return [...new Set(sharingTypes)].sort((a, b) => a - b).flatMap(sharingType => BASE_RATE_IDS.map(baseId => ({
-    id: sharingType === 1 ? baseId : `${sharingType}-${baseId}`,
-    sharingType,
-    label: baseId.startsWith("day-") ? "Day stay" : "Monthly stay",
-    foodIncluded: baseId.endsWith("with-food"),
-    period: baseId.startsWith("day-") ? "day" : "month"
-  })));
+  return [...new Set(sharingTypes)].sort((a, b) => a - b).flatMap(sharingType =>
+    [false, true].flatMap(airConditioned => BASE_RATE_IDS.map(baseId => {
+      const prefix = `${sharingType === 1 ? "" : `${sharingType}-`}${airConditioned ? "ac-" : ""}`;
+      return {
+        id: `${prefix}${baseId}`,
+        sharingType,
+        label: `${baseId.startsWith("day-") ? "Day stay" : "Monthly stay"} · ${airConditioned ? "AC" : "Non-AC"}`,
+        foodIncluded: baseId.endsWith("with-food"),
+        airConditioned,
+        period: baseId.startsWith("day-") ? "day" : "month"
+      };
+    }))
+  );
 }
 
 function requiredConfiguration() {
@@ -159,13 +165,17 @@ async function persistOrganizationBusiness(connection, data, organizationId) {
     properties.flatMap(property => property.amenities.map((amenity, sortOrder) => [property.id, sortOrder, amenity])));
   await insertRows(connection, "property_house_rules", ["property_id", "sort_order", "rule_text"],
     properties.flatMap(property => property.houseRules.map((rule, sortOrder) => [property.id, sortOrder, rule])));
-  await insertRows(connection, "pricing_options", ["property_id", "rate_id", "label", "period", "food_included", "enabled", "price", "deposit", "minimum_stay", "food_details"],
-    properties.flatMap(property => property.rates.map(rate => [property.id, rate.id, rate.label, rate.period, rate.foodIncluded, rate.enabled, rate.price, rate.deposit, rate.minimumStay, rate.foodDetails || ""])));
+  await insertRows(connection, "pricing_options", ["property_id", "rate_id", "label", "period", "food_included", "air_conditioned", "enabled", "price", "deposit", "minimum_stay", "food_details"],
+    properties.flatMap(property => property.rates.map(rate => [property.id, rate.id, rate.label, rate.period, rate.foodIncluded, rate.airConditioned || false, rate.enabled, rate.price, rate.deposit, rate.minimumStay, rate.foodDetails || ""])));
 
   const notices = data.notices.filter(notice => propertyIdSet.has(notice.propertyId));
   await scopedDelete("notices");
   await insertRows(connection, "notices", ["id", "property_id", "title", "body", "audience", "status", "created_at", "updated_at"],
     notices.map(notice => [notice.id, notice.propertyId, notice.title, notice.body, notice.audience, notice.status, sqlDateTime(notice.createdAt), sqlDateTime(notice.updatedAt)]));
+  const messMenus = (data.messMenus || []).filter(menu => propertyIdSet.has(menu.propertyId));
+  await scopedDelete("mess_menus");
+  await insertRows(connection, "mess_menus", ["property_id", "menu_date", "occasion", "breakfast", "lunch", "evening_snacks", "dinner", "updated_at"],
+    messMenus.map(menu => [menu.propertyId, menu.date, menu.occasion, menu.breakfast, menu.lunch, menu.eveningSnacks, menu.dinner, sqlDateTime(menu.updatedAt)]));
 
   const stays = (data.stays || (data.stay ? [data.stay] : [])).filter(stay => propertyIdSet.has(stay.propertyId));
   for (const stay of stays) {
@@ -284,11 +294,12 @@ async function loadBusiness(options = {}) {
   const propertyIds = propertyRows.map(property => property.id);
   const propertyFilter = propertyIds.length ? `WHERE property_id IN ${sqlIn(propertyIds)}` : "WHERE 1 = 0";
   const propertyParams = propertyIds;
-  const [[amenityRows], [ruleRows], [rateRows], [noticeRows], [staffPropertyRows], [roomSharingRows]] = await Promise.all([
+  const [[amenityRows], [ruleRows], [rateRows], [noticeRows], [messMenuRows], [staffPropertyRows], [roomSharingRows]] = await Promise.all([
     pool.query(`SELECT property_id, amenity FROM property_amenities ${propertyFilter} ORDER BY property_id, sort_order`, propertyParams),
     pool.query(`SELECT property_id, rule_text FROM property_house_rules ${propertyFilter} ORDER BY property_id, sort_order`, propertyParams),
     pool.query(`SELECT * FROM pricing_options ${propertyFilter} ORDER BY property_id, rate_id`, propertyParams),
     pool.query(`SELECT * FROM notices ${propertyFilter} ORDER BY updated_at DESC`, propertyParams),
+    pool.query(`SELECT * FROM mess_menus ${propertyFilter} ORDER BY menu_date`, propertyParams),
     pool.query(`SELECT staff_id, property_id FROM staff_properties ${propertyFilter} ORDER BY staff_id, property_id`, propertyParams),
     pool.query(
       `SELECT property_rooms.property_id, COUNT(property_room_beds.id) AS bed_count
@@ -354,7 +365,7 @@ async function loadBusiness(options = {}) {
     const storedRateRows = rateRows.filter(item => item.property_id === row.id);
     const storedRates = new Map(storedRateRows.map(rate => [rate.rate_id, {
       id: rate.rate_id, sharingType: Number(rate.rate_id.match(/^([1-9]\d*)-/)?.[1] || 1),
-      label: rate.label, foodIncluded: Boolean(rate.food_included), period: rate.period,
+      label: rate.label, foodIncluded: Boolean(rate.food_included), airConditioned: Boolean(rate.air_conditioned), period: rate.period,
       enabled: Boolean(rate.enabled), price: Number(rate.price), deposit: Number(rate.deposit),
       minimumStay: Number(rate.minimum_stay), foodDetails: rate.food_details
     }]));
@@ -414,6 +425,11 @@ async function loadBusiness(options = {}) {
       id: row.id, propertyId: row.property_id, title: row.title, body: row.body, audience: row.audience,
       status: row.status, createdAt: isoDateTime(row.created_at), updatedAt: isoDateTime(row.updated_at)
     })),
+    messMenus: messMenuRows.map(row => ({
+      propertyId: row.property_id, date: String(row.menu_date).slice(0, 10), occasion: row.occasion,
+      breakfast: row.breakfast, lunch: row.lunch, eveningSnacks: row.evening_snacks,
+      dinner: row.dinner, updatedAt: isoDateTime(row.updated_at)
+    })),
     stay,
     stayRequests: stayRequestRows.map(row => ({
       id: row.id, name: row.name, phone: row.phone, email: row.email,
@@ -452,9 +468,31 @@ async function persistOrganizationLeads(connection, leads, organizationId) {
     scopedLeads.map((lead, index) => [lead.id, lead.name, lead.phone, lead.property, lead.propertyId, lead.source, lead.status, lead.moveIn, lead.rateId || null, lead.added, index]));
 }
 
-async function saveBusiness(data, organizationId) {
+async function listAmenityCatalog() {
+  const [rows] = await pool.query("SELECT name FROM amenity_catalog ORDER BY name");
+  return rows.map(row => row.name);
+}
+
+async function saveBusiness(data, organizationId, catalogChanges = []) {
   if (!organizationId) throw new Error("An organization is required to save PG business data.");
-  await transaction(connection => persistOrganizationBusiness(connection, data, organizationId));
+  await transaction(async connection => {
+    await persistOrganizationBusiness(connection, data, organizationId);
+    for (const change of catalogChanges.filter(item => item.type !== "add")) {
+      const [result] = await connection.execute("DELETE FROM amenity_catalog WHERE BINARY name = BINARY ?", [change.name]);
+      if (!result.affectedRows) throw Object.assign(new Error("The shared amenity list changed. Reload the page and try again."), { statusCode: 409 });
+    }
+    for (const change of catalogChanges.filter(item => item.type === "rename")) {
+      try {
+        await connection.execute("INSERT INTO amenity_catalog (name) VALUES (?)", [change.value]);
+      } catch (error) {
+        if (error.code === "ER_DUP_ENTRY") throw Object.assign(new Error("An amenity with that name already exists."), { statusCode: 409 });
+        throw error;
+      }
+    }
+    for (const change of catalogChanges.filter(item => item.type === "add")) {
+      await connection.execute("INSERT INTO amenity_catalog (name) VALUES (?) ON DUPLICATE KEY UPDATE name = name", [change.name]);
+    }
+  });
 }
 
 async function saveLeads(leads, organizationId) {
@@ -1622,27 +1660,43 @@ async function loadPlatformDashboard({ month, year }) {
 }
 
 async function recordPayment(payment) {
-  const [stays] = await pool.execute(
-    `SELECT stays.id FROM stays
-     JOIN properties ON properties.id = stays.property_id
-     WHERE stays.id = ? AND stays.status = 'active' AND properties.organization_id = ?`,
-    [payment.stayId, payment.organizationId]
-  );
-  if (!stays.length) {
-    const error = new Error("Active resident stay not found.");
-    error.statusCode = 404;
-    throw error;
-  }
-  await pool.execute(
-    `INSERT INTO stay_payment_history
-      (id, stay_id, label, payment_date, amount, status, payment_type, recorded_by,
-       transaction_reference, payment_method)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'manual')`,
-    [
-      payment.id, payment.stayId, payment.label, payment.date, payment.amount,
-      payment.status, payment.type, payment.recordedBy, `MAN-${payment.id}`
-    ]
-  );
+  await transaction(async connection => {
+    const [stays] = await connection.execute(
+      `SELECT stays.id, stays.contracted_price, stays.next_due_date FROM stays
+       JOIN properties ON properties.id = stays.property_id
+       WHERE stays.id = ? AND stays.status = 'active' AND properties.organization_id = ? FOR UPDATE`,
+      [payment.stayId, payment.organizationId]
+    );
+    const stay = stays[0];
+    if (!stay) {
+      const error = new Error("Active resident stay not found.");
+      error.statusCode = 404;
+      throw error;
+    }
+    const billingPeriod = String(payment.date).slice(0, 7);
+    await connection.execute(
+      `INSERT INTO stay_payment_history
+        (id, stay_id, label, payment_date, amount, status, payment_type, recorded_by,
+         transaction_reference, payment_method, billing_period)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        payment.id, payment.stayId, payment.label, payment.date, payment.amount,
+        payment.status, payment.type, payment.recordedBy, `MAN-${payment.id}`,
+        payment.paymentMethod || "manual", billingPeriod
+      ]
+    );
+    if (payment.type === "rent" && payment.status === "Paid" && String(stay.next_due_date).slice(0, 7) === billingPeriod) {
+      const [[paid]] = await connection.execute(
+        `SELECT COALESCE(SUM(amount), 0) AS total FROM stay_payment_history
+         WHERE stay_id = ? AND payment_type = 'rent' AND status = 'Paid'
+           AND (billing_period = ? OR (billing_period IS NULL AND DATE_FORMAT(payment_date, '%Y-%m') = ?))`,
+        [payment.stayId, billingPeriod, billingPeriod]
+      );
+      if (Number(paid.total) >= Number(stay.contracted_price)) {
+        await connection.execute("UPDATE stays SET next_due_date = ? WHERE id = ?", [addOneMonth(stay.next_due_date), payment.stayId]);
+      }
+    }
+  });
 }
 
 function addOneMonth(value) {
@@ -2269,6 +2323,7 @@ module.exports = {
   initializeDatabase,
   loadBusiness,
   loadLeads,
+  listAmenityCatalog,
   saveBusiness,
   saveLeads,
   saveApplicationData,

@@ -28,8 +28,10 @@ The database contains normalized tables for organizations, properties, residents
 - Tenant and staff dashboards built from their own active stay/payment/service-request records and assigned work queue.
 - Property, resident, lead, finance, operations, growth, analytics and platform-admin navigation concepts.
 - A resident portal view for rent, maintenance requests, notices and room details.
-- Owner-editable property profiles and four per-person rates per PG: day-wise/monthly, each with/without food, with deposits, minimum stay and included-meal details.
+- Owner-editable property profiles and per-person rates per PG: daily/monthly, AC/Non-AC, with/without meals, with deposits, minimum stay and included-meal details.
+- Owners can add, rename or remove shared amenity choices when saving a PG profile. Rename/removal updates the current PG's selection, while other PGs keep their existing selections as PG-only choices. Saved amenities stay selected in the list; the other-amenities field is for new entries. Name-matched icons appear on listings and resident room details; unrecognized names use a generic icon.
 - Owner notice publishing, drafts, editing and deletion, scoped to a selected property and audience.
+- Owner mess-menu planning by date, with daily/weekly views, week/month repeat, festival occasions and automatic in-app resident notices. These notices appear in the resident app; push notifications and email delivery are not configured.
 - Occupier-facing PG discovery, transparent rate comparison, move-in enquiries, published notices, payment history, local DEMO rent attempts, downloadable receipts and service requests.
 - End-to-end service-request flow: residents submit and follow requests, owners triage and assign staff/set priority, staff share progress and resolution notes, and residents reply, reopen or confirm closure.
 - Account access for PG owners, residents, invited staff and platform administrators, with owner verification and resident stay approval.
@@ -38,7 +40,7 @@ The database contains normalized tables for organizations, properties, residents
 
 No payment gateway is configured. A clearly labelled DEMO rent flow is available only to loopback requests in local development; it records simulated successful, failed, pending or cancelled attempts, never transfers money, and cannot be used as a real collection method. DEMO collection is limited to the contracted rent for monthly stays. The existing billing model does not track previous balances, partial-payment balances, additional charges, discounts or late-fee rules; receipts and screens identify those limits instead of inventing amounts. Daily-plan payments remain owner-recorded. Paid DEMO transactions are immutable; owner corrections to manual records require a reason and are retained in a correction audit log. Completed payment receipts are generated as protected PDFs from persisted transaction and stay data.
 
-Real payment processing, verified gateway callbacks/refunds, real-time messaging, automated email delivery, imports, QR/campaign tracking and a production marketplace are not connected. Staff invitations are available in a local email preview for development; they are not sent externally. The account and role workflows are enforced by the API, but the platform still needs production email delivery, payment-provider integration and webhook verification, TLS deployment and audit monitoring before hosting real tenant data.
+Real payment processing, verified gateway callbacks/refunds, real-time messaging, push notifications, automated email delivery, imports, QR/campaign tracking and a production marketplace are not connected. Staff invitations are available in a local email preview for development; they are not sent externally. The account and role workflows are enforced by the API, but the platform still needs production email delivery, payment-provider integration and webhook verification, TLS deployment and audit monitoring before hosting real tenant data.
 
 ## Registration and sign-in
 
@@ -65,6 +67,7 @@ Real payment processing, verified gateway callbacks/refunds, real-time messaging
 - `GET /api/staff-invitations/:token` — validate an invitation link and return the invited staff/property details.
 - `POST /api/staff-invitations/:token/activate` — set the invited staff member's password and atomically create the account.
 - `GET /api/health`
+- `GET /api/amenities` — shared amenity choices for owners.
 - `GET /api/dashboard` — owner dashboard and analytics, scoped to the owner's organization; accepts validated `month`, `year`, `from`, `to` and owner-authorized `propertyId` filters.
 - `GET /api/admin/dashboard` — platform-wide dashboard aggregates for administrators only; accepts `month` and `year`.
 - `GET /api/residents` — owner stay roster from active/historical stay records.

@@ -20,7 +20,7 @@ const secondOrganizationId = randomUUID();
 const propertyId = randomUUID();
 const stayId = randomUUID();
 const ownerPendingPaymentId = randomUUID();
-const rateId = `monthly-${stayId}`;
+const rateId = "month-without-food";
 let connection;
 
 function localDatabaseConfig() {
@@ -212,7 +212,7 @@ test("DEMO rent lifecycle, idempotency, receipts and tenant/owner authorization"
 
   await page.locator("#demoRentPaymentForm [name='outcome']").selectOption("success");
   await page.locator("#demoRentPaymentForm").getByRole("button", { name: "Pay rent (DEMO)" }).click();
-  await expect(page.locator(".payment-history .payment-status.paid")).toBeVisible();
+  await expect(page.locator(".payment-history .payment-status.paid").first()).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   await expect.poll(() => page.locator("#sidebar").evaluate(sidebar => sidebar.getBoundingClientRect().right)).toBeLessThanOrEqual(0);
   await page.screenshot({ path: testInfo.outputPath("tenant-payment-history-mobile.png"), fullPage: true, animations: "disabled" });
@@ -283,6 +283,32 @@ test("DEMO rent lifecycle, idempotency, receipts and tenant/owner authorization"
   await expect(ownerPage.locator(".finance-metrics")).toContainText("Successful payments");
   await expect(ownerPage.locator("#paymentRows")).toContainText(paidPayment.transaction_reference);
   await expect(ownerPage.locator("#paymentRows")).toContainText(`MAN-${ownerPendingPaymentId}`);
+  await ownerPage.locator("#rentMonthFilter").fill(paidPayment.billing_period);
+  await expect(ownerPage.locator("#rentReportCollected")).toContainText("12,500");
+  await expect(ownerPage.locator("#rentTenantRows")).toContainText("Payment E2E Resident");
+  await ownerPage.locator("#rentTenantStatus").selectOption("Paid");
+  await expect(ownerPage.locator("#rentTenantRows")).toContainText("Paid");
+  await ownerPage.locator("#rentTenantSearch").fill("no matching tenant");
+  await expect(ownerPage.locator("#rentTenantRows")).toContainText("No tenants match these filters");
+  await ownerPage.locator("#rentTenantSearch").fill("");
+  await ownerPage.locator("#rentTenantStatus").selectOption("");
+  await ownerPage.locator("#paymentMonthFilter").fill(paidPayment.billing_period);
+  await expect(ownerPage.locator("#paymentRows")).toContainText(paidPayment.transaction_reference);
+  const manualPaymentForm = ownerPage.locator("#recordPaymentForm");
+  await manualPaymentForm.locator('[name="type"]').selectOption("other");
+  await manualPaymentForm.locator('[name="amount"]').fill("700");
+  await manualPaymentForm.locator('[name="status"]').selectOption("Pending");
+  await manualPaymentForm.locator('[name="paymentMethod"]').selectOption("upi");
+  await manualPaymentForm.locator('[name="label"]').fill("Rent tracker method check");
+  await manualPaymentForm.getByRole("button", { name: "Save payment" }).click();
+  const manualMethodRow = ownerPage.locator("#paymentRows tr").filter({ hasText: "Rent tracker method check" });
+  await expect(manualMethodRow).toContainText("upi");
+  await expect(manualMethodRow).toContainText("MAN-");
+  const [[savedMethod]] = await connection.execute(
+    "SELECT payment_method FROM stay_payment_history WHERE stay_id = ? AND label = 'Rent tracker method check'",
+    [stayId]
+  );
+  expect(savedMethod.payment_method).toBe("upi");
   for (const [width, height] of [[1440, 900], [1280, 800], [1024, 768], [768, 1024], [390, 844], [360, 800]]) {
     await ownerPage.setViewportSize({ width, height });
     if (width <= 840) {

@@ -340,6 +340,93 @@ async function getInvitationTokenStatus(page, invitationUrl) {
   return result;
 }
 
+test("custom amenities are shared across owners without sharing property selections", async ({ page, browser }) => {
+  const amenity = `Amenity ${randomUUID()}`;
+  const secondContext = await browser.newContext();
+  try {
+    await signInAsOwner(page);
+    await page.goto("/?page=Rates%20%26%20notices");
+    const form = page.locator("#propertySettingsForm");
+    await form.getByLabel("Other amenities").fill(amenity);
+    await form.getByRole("button", { name: "Add to amenities" }).click();
+    const firstSave = page.waitForResponse(response => response.request().method() === "PATCH" && response.url().endsWith(`/api/properties/${propertyId}`));
+    await form.getByRole("button", { name: "Save PG profile" }).click();
+    expect((await firstSave).status()).toBe(200);
+    await expect(form.getByLabel(amenity, { exact: true })).toBeChecked();
+
+    const secondPage = await secondContext.newPage();
+    await signInAsOwner(secondPage, secondOwnerEmail);
+    await secondPage.goto("/?page=Rates%20%26%20notices");
+    const secondForm = secondPage.locator("#propertySettingsForm");
+    await expect(secondForm.getByLabel(amenity, { exact: true })).not.toBeChecked();
+    await form.getByLabel(amenity, { exact: true }).uncheck();
+    const secondSave = page.waitForResponse(response => response.request().method() === "PATCH" && response.url().endsWith(`/api/properties/${propertyId}`));
+    await form.getByRole("button", { name: "Save PG profile" }).click();
+    expect((await secondSave).status()).toBe(200);
+    await expect(form.getByLabel(amenity, { exact: true })).not.toBeChecked();
+    await secondPage.reload();
+    await expect(secondForm.getByLabel(amenity, { exact: true })).not.toBeChecked();
+  } finally {
+    await secondContext.close();
+    await connection.execute("DELETE FROM amenity_catalog WHERE name = ?", [amenity]);
+  }
+});
+
+test("shared amenity edits preserve other owners' property selections", async ({ page, browser }) => {
+  const suffix = randomUUID();
+  const original = `Gym ${suffix}`;
+  const renamed = `Fitness ${suffix}`;
+  const secondContext = await browser.newContext();
+  try {
+    await signInAsOwner(page);
+    await page.goto("/?page=Rates%20%26%20notices");
+    const form = page.locator("#propertySettingsForm");
+    await form.getByLabel("Other amenities").fill(original);
+    await form.getByRole("button", { name: "Add to amenities" }).click();
+    let response = page.waitForResponse(item => item.request().method() === "PATCH" && item.url().endsWith(`/api/properties/${propertyId}`));
+    await form.getByRole("button", { name: "Save PG profile" }).click();
+    expect((await response).status()).toBe(200);
+    await expect(form.getByLabel(original, { exact: true })).toBeChecked();
+
+    const secondPage = await secondContext.newPage();
+    await signInAsOwner(secondPage, secondOwnerEmail);
+    await secondPage.goto("/?page=Rates%20%26%20notices");
+    const secondForm = secondPage.locator("#propertySettingsForm");
+    await secondForm.getByLabel(original, { exact: true }).check();
+    response = secondPage.waitForResponse(item => item.request().method() === "PATCH" && item.url().endsWith(`/api/properties/${secondPropertyId}`));
+    await secondForm.getByRole("button", { name: "Save PG profile" }).click();
+    expect((await response).status()).toBe(200);
+    await expect(secondForm.getByLabel(original, { exact: true })).toBeChecked();
+
+    await form.getByRole("button", { name: `Edit ${original}` }).click();
+    await form.getByLabel("Amenity name").fill(renamed);
+    await form.getByRole("button", { name: "Save", exact: true }).click();
+    response = page.waitForResponse(item => item.request().method() === "PATCH" && item.url().endsWith(`/api/properties/${propertyId}`));
+    await form.getByRole("button", { name: "Save PG profile" }).click();
+    expect((await response).status()).toBe(200);
+    await expect(form.getByLabel(renamed, { exact: true })).toBeChecked();
+    await secondPage.reload();
+    await expect(secondForm.getByLabel(original, { exact: true })).toBeChecked();
+    await expect(secondForm.getByLabel("Other amenities")).toHaveValue("");
+
+    await form.getByRole("button", { name: `Remove ${renamed}` }).click();
+    await page.locator("#confirmDialogAccept").click();
+    response = page.waitForResponse(item => item.request().method() === "PATCH" && item.url().endsWith(`/api/properties/${propertyId}`));
+    await form.getByRole("button", { name: "Save PG profile" }).click();
+    expect((await response).status()).toBe(200);
+    await secondPage.reload();
+    await expect(secondForm.getByLabel(original, { exact: true })).toBeChecked();
+    await expect(secondForm.getByLabel("Other amenities")).toHaveValue("");
+    const catalog = await secondPage.evaluate(async () => (await fetch("/api/amenities")).json());
+    expect(catalog).not.toContain(original);
+    expect(catalog).not.toContain(renamed);
+  } finally {
+    await secondContext.close();
+    await connection.execute("DELETE FROM property_amenities WHERE property_id IN (?, ?) AND amenity IN (?, ?)", [propertyId, secondPropertyId, original, renamed]);
+    await connection.execute("DELETE FROM amenity_catalog WHERE name IN (?, ?)", [original, renamed]);
+  }
+});
+
 test.describe("owner-managed staff invitations", () => {
   test.describe.configure({ mode: "serial" });
 
