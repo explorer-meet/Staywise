@@ -467,7 +467,7 @@ test.describe("owner-managed staff invitations", () => {
     expect(profileBounds.y).toBeGreaterThanOrEqual(0);
     expect(profileBounds.y + profileBounds.height).toBeLessThanOrEqual(844);
     await page.screenshot({ path: testInfo.outputPath("staff-profile-mobile.png"), fullPage: true, animations: "disabled" });
-    await page.locator("#closeStaffProfile").click();
+    await page.locator("#staffProfileDialog .modal-close").click();
     await page.setViewportSize({ width: 1280, height: 900 });
 
     const form = page.locator("#staffInviteForm");
@@ -619,7 +619,7 @@ test.describe("owner-managed staff invitations", () => {
     await staffRow.getByRole("button", { name: "View profile" }).click();
     await expect(ownerPage.locator("#staffProfileDialog")).toContainText("Property coordinator");
     await expect(ownerPage.locator("#staffProfileDialog")).toContainText("Invitation accepted");
-    await ownerPage.locator("#closeStaffProfile").click();
+    await ownerPage.locator("#staffProfileDialog .modal-close").click();
 
     await staffRow.getByRole("button", { name: "Edit" }).click();
     const editForm = ownerPage.locator("#staffEditForm");

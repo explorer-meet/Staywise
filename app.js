@@ -2485,10 +2485,10 @@ async function renderStaffWorkspace(moduleContent) {
         <small>${member.properties.map(property => escapeHtml(property.name)).join(", ")}</small>
         <span class="staff-status-badge ${member.active ? "status-active" : "status-inactive"}">${member.active ? "Active" : "Inactive"}</span>
         <span class="staff-row-actions">
-          <button class="button button-secondary" type="button" data-staff-view="${escapeHtml(member.id)}">View profile</button>
-          <button class="button button-secondary" type="button" data-staff-edit="${escapeHtml(member.id)}">Edit</button>
-          <button class="button button-secondary" type="button" data-staff-active="${escapeHtml(member.id)}" data-next-active="${!member.active}">${member.active ? "Deactivate" : "Activate"}</button>
-          <button class="button button-danger" type="button" data-staff-delete="${escapeHtml(member.id)}">Delete</button>
+          <button class="button button-secondary staff-icon-button" type="button" data-staff-view="${escapeHtml(member.id)}" aria-label="View profile for ${escapeHtml(member.name)}" title="View profile">${iconMarkup("eye",16)}</button>
+          <button class="button button-secondary staff-icon-button" type="button" data-staff-edit="${escapeHtml(member.id)}" aria-label="Edit ${escapeHtml(member.name)}" title="Edit">${iconMarkup("edit",16)}</button>
+          <button class="button button-secondary staff-icon-button" type="button" data-staff-active="${escapeHtml(member.id)}" data-next-active="${!member.active}" aria-label="${member.active ? "Deactivate" : "Activate"} ${escapeHtml(member.name)}" title="${member.active ? "Deactivate" : "Activate"}">${iconMarkup(member.active ? "logout" : "key",16)}</button>
+          <button class="button button-danger staff-icon-button" type="button" data-staff-delete="${escapeHtml(member.id)}" aria-label="Delete ${escapeHtml(member.name)}" title="Delete">${iconMarkup("trash",16)}</button>
         </span>
       </article>`).join("") : directory.staff.length ? "" : `<div class="empty-state">Staff who accept their invitation will appear here.</div>`;
       const from = filtered.length ? (currentPage - 1) * pageSize + 1 : 0;
@@ -2534,19 +2534,35 @@ async function renderStaffWorkspace(moduleContent) {
           const dialog = document.getElementById("staffProfileDialog");
           const profileContent = dialog.querySelector("#staffProfileContent");
           const formatDate = value => value ? new Date(value).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) : "Not recorded";
+          const profileName = profile.staff.name || "Staff member";
+          const initials = profileName.split(/\s+/).slice(0, 2).map(part => part[0]).join("").toUpperCase();
           profileContent.innerHTML = `
-            <div class="staff-profile-grid">
-              <span><small>Account</small><strong class="staff-status-badge ${profile.staff.active ? "status-active" : "status-inactive"}">${profile.staff.active ? "Active" : "Inactive"}</strong></span>
-              <span><small>Role / responsibility</small><strong>${escapeHtml(profile.staff.designation)}</strong></span>
-              <span><small>Email</small><strong>${escapeHtml(profile.staff.email)}</strong></span>
-              <span><small>Phone</small><strong>${escapeHtml(profile.staff.phone || "Not provided")}</strong></span>
-              <span><small>Joined</small><strong>${escapeHtml(formatDate(profile.staff.joinedAt))}</strong></span>
-              <span><small>Invitation accepted</small><strong>${escapeHtml(formatDate(profile.staff.invitationAcceptedAt))}</strong></span>
-              <span class="staff-profile-properties"><small>Property access</small><strong>${profile.staff.properties.length ? profile.staff.properties.map(property => escapeHtml(property.name)).join(", ") : "No properties assigned"}</strong></span>
-              <span><small>Open assigned requests</small><strong>${profile.workSummary.open}</strong></span>
-              <span><small>Resolved / closed requests</small><strong>${profile.workSummary.completed}</strong></span>
+            <div class="staff-profile-hero">
+              <span class="staff-profile-avatar">${escapeHtml(initials)}</span>
+              <div><strong>${escapeHtml(profileName)}</strong><small>${escapeHtml(profile.staff.designation)}</small></div>
+              <span class="staff-status-badge ${profile.staff.active ? "status-active" : "status-inactive"}">${profile.staff.active ? "Active" : "Inactive"}</span>
             </div>
-            <section class="staff-profile-requests"><h3>Recent assigned requests</h3>${profile.recentRequests.length ? profile.recentRequests.map(ticket => `<article><span><strong>${escapeHtml(ticket.ticketNumber)} · ${escapeHtml(ticket.subject)}</strong><small>${escapeHtml(ticket.propertyName)}</small></span><span class="ticket-status status-${escapeHtml(ticket.status)}">${escapeHtml(ticketStatusLabel(ticket.status))}</span></article>`).join("") : `<p class="empty-state">No assigned service requests yet.</p>`}</section>`;
+            <section class="staff-profile-section">
+              <div class="staff-profile-section-heading"><span>${iconMarkup("users",17)}</span><div><h3>Account & access</h3><p>Contact details, account dates and property assignment.</p></div></div>
+              <div class="staff-profile-grid">
+                <span><small>Email</small><strong>${escapeHtml(profile.staff.email)}</strong></span>
+                <span><small>Phone</small><strong>${escapeHtml(profile.staff.phone || "Not provided")}</strong></span>
+                <span><small>Joined</small><strong>${escapeHtml(formatDate(profile.staff.joinedAt))}</strong></span>
+                <span><small>Invitation accepted</small><strong>${escapeHtml(formatDate(profile.staff.invitationAcceptedAt))}</strong></span>
+                <span class="staff-profile-properties"><small>Property access</small><strong>${profile.staff.properties.length ? profile.staff.properties.map(property => escapeHtml(property.name)).join(", ") : "No properties assigned"}</strong></span>
+              </div>
+            </section>
+            <section class="staff-profile-section staff-profile-work">
+              <div class="staff-profile-section-heading"><span>${iconMarkup("clipboard",17)}</span><div><h3>Work overview</h3><p>Current workload and completed service requests.</p></div></div>
+              <div class="staff-profile-summary">
+                <article><span>${iconMarkup("clock",18)}</span><div><small>Open assigned requests</small><strong>${profile.workSummary.open}</strong></div></article>
+                <article><span>${iconMarkup("check",18)}</span><div><small>Resolved / closed requests</small><strong>${profile.workSummary.completed}</strong></div></article>
+              </div>
+            </section>
+            <section class="staff-profile-requests">
+              <div class="staff-profile-section-heading"><span>${iconMarkup("clipboard",17)}</span><div><h3>Recent assigned requests</h3><p>Latest work assigned to this staff member.</p></div></div>
+              ${profile.recentRequests.length ? profile.recentRequests.map(ticket => `<article><span><strong>${escapeHtml(ticket.ticketNumber)} · ${escapeHtml(ticket.subject)}</strong><small>${escapeHtml(ticket.propertyName)}</small></span><span class="ticket-status status-${escapeHtml(ticket.status)}">${escapeHtml(ticketStatusLabel(ticket.status))}</span></article>`).join("") : `<p class="empty-state">No assigned service requests yet.</p>`}
+            </section>`;
           dialog.showModal();
         } catch (error) {
           showToast(error.message, "error");
@@ -4397,7 +4413,7 @@ async function renderModule(page) {
       const checkedInCount = checkedInVisitors.length;
       const summaryCards = [
         ["Pending", pendingCount, "Awaiting review", "pending"],
-        ["Approved", approvedCount, "QR passes ready", "approved"],
+        ["Approved", approvedCount, "Visitor codes ready", "approved"],
         ["Checked in", checkedInCount, "Currently on property", "checked_in"],
         ["Overdue", overdueCount, "Needs check-out", "overdue"]
       ].map(([label,value,note,tone]) => `<article class="visitor-summary-card tone-${tone}"><span>${label}</span><strong>${value}</strong><small>${note}</small></article>`).join("");
@@ -4405,7 +4421,7 @@ async function renderModule(page) {
         <div class="visitor-row-main"><span class="visitor-avatar" aria-hidden="true">${escapeHtml((v.visitorName || "?").split(/\s+/).slice(0,2).map(p => p[0]).join("").toUpperCase())}</span><div><strong>${escapeHtml(v.visitorName)}</strong><small>${escapeHtml(v.phone)} · ${escapeHtml(v.propertyName)}</small></div></div>
         <div class="visitor-row-detail"><span>Visiting</span><strong>${escapeHtml(v.residentName)} · Room ${escapeHtml(v.room)}</strong><small>${escapeHtml(validDateForDisplay(v.visitDate))} at ${escapeHtml(v.expectedTime)}</small></div>
         <div class="visitor-row-status"><span class="status-pill ${escapeHtml(v.status)}">${escapeHtml(statusText(v.status))}</span>${isOverdue(v) ? `<span class="status-pill overdue">Overdue</span>` : ""}</div>
-        <div class="visitor-row-actions">${["owner","staff"].includes(role) && v.status === "pending" ? `<button class="button button-primary" data-v-decision="${escapeHtml(v.id)}" data-v-status="approved">Approve</button><button class="button button-secondary" data-v-decision="${escapeHtml(v.id)}" data-v-status="rejected">Reject</button>` : ""}${["owner","resident"].includes(role) && v.status === "approved" ? `<button class="button button-primary" data-v-pass="${escapeHtml(v.id)}">View QR pass</button>` : ""}${["owner","staff"].includes(role) ? `<button class="button button-secondary" data-v-audit="${escapeHtml(v.id)}">View audit</button>` : ""}</div>
+        <div class="visitor-row-actions">${["owner","staff"].includes(role) && v.status === "pending" ? `<button class="button button-primary" data-v-decision="${escapeHtml(v.id)}" data-v-status="approved">Approve</button><button class="button button-secondary" data-v-decision="${escapeHtml(v.id)}" data-v-status="rejected">Reject</button>` : ""}${["owner","resident"].includes(role) && v.status === "approved" ? `<button class="button button-primary" data-v-pass="${escapeHtml(v.id)}">View visitor code</button>` : ""}${["owner","staff"].includes(role) ? `<button class="button button-secondary" data-v-audit="${escapeHtml(v.id)}">View audit</button>` : ""}</div>
       </article>`).join("");
       const checkedIn = checkedInVisitors;
       const monitor = checkedIn.length ? `<section class="visitor-monitor"><div class="visitor-panel-heading"><div><span class="visitor-panel-icon">${iconMarkup("users",16)}</span><div><h3>Currently checked in</h3><p>${checkedIn.length} visitor${checkedIn.length === 1 ? "" : "s"} on property now</p></div></div></div>${checkedIn.map(v => `<article class="${isOverdue(v) ? "visitor-overdue" : ""}"><div><strong>${escapeHtml(v.visitorName)}</strong><small>${escapeHtml(v.residentName)} · Room ${escapeHtml(v.room)} · ${escapeHtml(v.propertyName)}</small><small>Checked in ${escapeHtml(v.checkedInAt ? new Date(v.checkedInAt).toLocaleString() : "")}</small></div>${isOverdue(v) ? `<span class="status-pill overdue">Overdue</span>` : `<span class="status-pill checked_in">Present</span>`}</article>`).join("")}</section>` : "";
@@ -4414,9 +4430,9 @@ async function renderModule(page) {
       if (role === "resident" && activeStay.hasActiveStay) {
         registration = `<details class="visitor-action-panel" open><summary><span class="visitor-panel-icon">${iconMarkup("plus",17)}</span><span><strong>Pre-register a visitor</strong><small>Send a request for owner approval before arrival</small></span><span class="visitor-summary-chevron">${iconMarkup("chevron-down",16)}</span></summary><form id="visitorRegisterForm" class="visitor-form"><input type="hidden" name="stayId" value="${escapeHtml(activeStay.id)}"><div><label>Visitor name<input name="visitorName" required maxlength="100"></label><label>Phone<input name="phone" required maxlength="30"></label><label>Photo ID type<input name="photoIdType" maxlength="60"></label><label>Photo ID number<input name="photoIdNumber" maxlength="100"></label><label>Vehicle details<input name="vehicleDetails" maxlength="100"></label><label>Visit purpose<textarea name="purpose" required maxlength="500"></textarea></label><label>Visit date<input name="visitDate" type="date" required></label><label>Expected time<input name="expectedTime" type="time" required></label></div><button class="button button-primary" type="submit">Submit visitor request</button></form></details>`;
       } else if (role === "staff") {
-        registration = `<details class="visitor-action-panel"><summary><span class="visitor-panel-icon">${iconMarkup("plus",17)}</span><span><strong>Register walk-in visitor</strong><small>Link a visitor to a resident stay and room</small></span><span class="visitor-summary-chevron">${iconMarkup("chevron-down",16)}</span></summary><form id="visitorRegisterForm" class="visitor-form"><label>Resident / stay<select name="stayId" required>${residentStays.map(s => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.resident)} · ${escapeHtml(s.property)} · Room ${escapeHtml(s.room)}</option>`).join("")}</select></label><div><label>Visitor name<input name="visitorName" required maxlength="100"></label><label>Phone<input name="phone" required maxlength="30"></label><label>Photo ID type<input name="photoIdType" maxlength="60"></label><label>Photo ID number<input name="photoIdNumber" maxlength="100"></label><label>Vehicle details<input name="vehicleDetails" maxlength="100"></label><label>Visit purpose<textarea name="purpose" required maxlength="500"></textarea></label><label>Visit date<input name="visitDate" type="date" required></label><label>Expected time<input name="expectedTime" type="time" required></label></div><button class="button button-primary" type="submit">Register walk-in</button></form></details>`;
+        registration = `<details class="visitor-action-panel"><summary><span class="visitor-panel-icon">${iconMarkup("plus",17)}</span><span><strong>Register walk-in visitor</strong><small>Link a visitor to a resident stay and room</small></span><span class="visitor-summary-chevron">${iconMarkup("chevron-down",16)}</span></summary><form id="visitorRegisterForm" class="visitor-form"><label>Resident / stay<select name="stayId" required>${residentStays.map(s => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.resident?.name || (typeof s.resident === "string" ? s.resident : "Resident unavailable"))} · ${escapeHtml(s.property)} · Room ${escapeHtml(s.room)}</option>`).join("")}</select></label><div><label>Visitor name<input name="visitorName" required maxlength="100"></label><label>Phone<input name="phone" required maxlength="30"></label><label>Photo ID type<input name="photoIdType" maxlength="60"></label><label>Photo ID number<input name="photoIdNumber" maxlength="100"></label><label>Vehicle details<input name="vehicleDetails" maxlength="100"></label><label>Visit purpose<textarea name="purpose" required maxlength="500"></textarea></label><label>Visit date<input name="visitDate" type="date" required></label><label>Expected time<input name="expectedTime" type="time" required></label></div><button class="button button-primary" type="submit">Register walk-in</button></form></details>`;
       }
-      const scanner = role === "staff" ? `<section class="visitor-scanner"><div class="visitor-panel-heading"><div><span class="visitor-panel-icon">${iconMarkup("camera",16)}</span><div><h3>QR pass verification</h3><p>Scan a pass or paste its payload to verify access</p></div></div></div><div class="visitor-camera"><video id="visitorQrVideo" autoplay muted playsinline hidden></video><button class="button button-secondary" id="startVisitorCamera" type="button">${iconMarkup("camera",15)} Start camera scan</button><small id="visitorCameraStatus">Camera scanning uses BarcodeDetector when available; manual entry always works.</small></div><label>QR payload or token<input id="visitorPassPayload" placeholder='{"token":"..."}'></label><button class="button button-primary" id="verifyVisitorPass" type="button">${iconMarkup("shield",15)} Verify pass</button><div id="visitorVerification"></div></section>` : "";
+      const scanner = role === "staff" ? `<section class="visitor-scanner"><div class="visitor-panel-heading"><div><span class="visitor-panel-icon">${iconMarkup("key",16)}</span><div><h3>4-digit visitor code</h3><p>Enter the code shown by the visitor to verify access</p></div></div></div><div class="visitor-code-entry"><label>Visitor code<input id="visitorPassCode" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="off" placeholder="0000"></label><button class="button button-primary" id="verifyVisitorPass" type="button">${iconMarkup("shield",15)} Verify code</button></div><div id="visitorVerification"></div></section>` : "";
       const tools = role === "owner" ? `<details class="visitor-action-panel visitor-owner-tools" open><summary><span class="visitor-panel-icon">${iconMarkup("settings",17)}</span><span><strong>Visitor policy & blacklist</strong><small>Configure property access rules and manage blocked visitors</small></span><span class="visitor-summary-chevron">${iconMarkup("chevron-down",16)}</span></summary><div class="visitor-owner-tools-content">
         <div class="visitor-settings-toolbar"><div><span class="visitor-settings-label">Property rules</span><strong>Choose a property to configure</strong><small>Policies are saved independently for each PG.</small></div><label>Property<select id="visitorPolicyProperty">${policyPropertyOptions}</select></label></div>
         <div class="visitor-settings-grid">
@@ -4431,7 +4447,7 @@ async function renderModule(page) {
       </div></details>` : "";
       const filtersMarkup = `<form id="visitorFilters" class="visitor-filters"><label>Search<input name="search" value="${escapeHtml(filters.search || "")}" placeholder="Name, phone, resident, room or property"></label><label>Property<select name="propertyId"><option value="">All properties</option>${filterPropertyOptions}</select></label><label>Date<input name="date" type="date" value="${escapeHtml(filters.date || "")}"></label><label>Status<select name="status"><option value="">All statuses</option>${["pending","approved","rejected","checked_in","checked_out"].map(s => `<option value="${s}" ${filters.status === s ? "selected" : ""}>${statusText(s)}</option>`).join("")}</select></label><button class="button button-secondary" type="submit">Apply filters</button></form>`;
       const roleTitle = role === "owner" ? "Visitor control room" : role === "resident" ? "Your visitor requests" : "Visitor check-in desk";
-      const roleSubtitle = role === "owner" ? "Review requests, approve arrivals, monitor present visitors and keep access rules current." : role === "resident" ? "Pre-register guests, track approvals and open your approved QR pass." : "Register walk-in visitors, verify QR passes and manage check-in/check-out.";
+      const roleSubtitle = role === "owner" ? "Review requests, approve arrivals, monitor present visitors and keep access rules current." : role === "resident" ? "Pre-register guests, track approvals and open your approved 4-digit visitor code." : "Register walk-in visitors, verify 4-digit codes and manage check-in/check-out.";
       moduleContent.innerHTML = `<section class="visitor-dashboard">
         <div class="visitor-heading"><div><p class="eyebrow">VISITOR MANAGEMENT</p><h2>${roleTitle}</h2><p>${roleSubtitle}</p></div><span class="visitor-heading-icon">${iconMarkup("users",24)}</span></div>
         <div class="visitor-summary-grid">${summaryCards}</div>
@@ -4464,54 +4480,29 @@ async function renderModule(page) {
     moduleContent.querySelectorAll("[data-v-pass]").forEach(button => button.addEventListener("click", async () => {
       try {
         const result = await api(`/api/visitors/${button.dataset.vPass}/pass`);
-        moduleContent.querySelector("#visitorQrPass").innerHTML = `<article class="visitor-pass"><h3>Approved visitor pass</h3><img src="${result.qrDataUrl}" alt="Visitor QR pass"><p>${escapeHtml(result.visitor.visitorName)} · ${escapeHtml(result.visitor.visitDate)} ${escapeHtml(result.visitor.expectedTime)}</p><div class="visitor-pass-token"><span>Raw QR token</span><input readonly value="${escapeHtml(result.passToken)}"><button class="button button-secondary" type="button" data-copy-token="${escapeHtml(result.passToken)}">Copy token</button></div></article>`;
-        moduleContent.querySelectorAll("[data-copy-token]").forEach(copy=>copy.addEventListener("click",async()=>{await navigator.clipboard.writeText(copy.dataset.copyToken);showToast("QR token copied.");}));
+        moduleContent.querySelector("#visitorQrPass").innerHTML = `<article class="visitor-pass"><div class="visitor-pass-heading"><span>${iconMarkup("key",20)}</span><div><h3>Approved visitor code</h3><p>${escapeHtml(result.visitor.visitorName)} · ${escapeHtml(result.visitor.visitDate)} ${escapeHtml(result.visitor.expectedTime)}</p></div></div><div class="visitor-pass-code" aria-label="4-digit visitor code">${escapeHtml(result.passCode)}</div><small>Show this 4-digit code at the property entrance.</small><button class="button button-secondary" type="button" data-copy-code="${escapeHtml(result.passCode)}">${iconMarkup("copy",15)} Copy code</button></article>`;
+        moduleContent.querySelectorAll("[data-copy-code]").forEach(copy=>copy.addEventListener("click",async()=>{await navigator.clipboard.writeText(copy.dataset.copyCode);showToast("Visitor code copied.");}));
       } catch(error) { showToast(error.message,"error"); }
     }));
-    const verifyPayload = async payload => {
+    const verifyCode = async code => {
       const output = moduleContent.querySelector("#visitorVerification");
       output.innerHTML = `<p>Verifying pass…</p>`;
       try {
-        const v = await api("/api/visitors/verify",{method:"POST",body:JSON.stringify({payload})});
+        const v = await api("/api/visitors/verify",{method:"POST",body:JSON.stringify({code})});
         const action = v.status === "approved" ? "check-in" : v.status === "checked_in" ? "check-out" : "";
         output.innerHTML = `<p><strong>${escapeHtml(v.visitorName)}</strong> · ${escapeHtml(v.residentName)} · Room ${escapeHtml(v.room)} · ${escapeHtml(v.status)}</p>${action ? `<button class="button button-primary" data-entry="${action}" data-id="${escapeHtml(v.id)}">${action === "check-in" ? "Check in" : "Check out"}</button>` : ""}`;
         output.querySelectorAll("[data-entry]").forEach(b => b.addEventListener("click", async () => {
-          try { await api(`/api/visitors/${b.dataset.id}/${b.dataset.entry}`,{method:"POST",body:JSON.stringify({payload})}); showToast("Visitor entry updated."); await renderVisitorDashboard(moduleContent); } catch(error) { output.innerHTML = `<p class="error-inline">${escapeHtml(error.message)}</p>`; }
+          try { await api(`/api/visitors/${b.dataset.id}/${b.dataset.entry}`,{method:"POST",body:JSON.stringify({code})}); showToast("Visitor entry updated."); await renderVisitorDashboard(moduleContent); } catch(error) { output.innerHTML = `<p class="error-inline">${escapeHtml(error.message)}</p>`; }
         }));
       } catch(error) { output.innerHTML = `<p class="error-inline">${escapeHtml(error.message)}</p>`; }
     };
-    moduleContent.querySelector("#verifyVisitorPass")?.addEventListener("click", () => verifyPayload(moduleContent.querySelector("#visitorPassPayload").value));
-    moduleContent.querySelector("#startVisitorCamera")?.addEventListener("click", async () => {
-      const video = moduleContent.querySelector("#visitorQrVideo");
-      const status = moduleContent.querySelector("#visitorCameraStatus");
-      if (!window.BarcodeDetector || !navigator.mediaDevices?.getUserMedia) {
-        status.textContent = "Camera detection is unavailable. Use manual QR payload or token.";
+    moduleContent.querySelector("#verifyVisitorPass")?.addEventListener("click", () => {
+      const code = moduleContent.querySelector("#visitorPassCode").value.trim();
+      if (!/^\d{4}$/.test(code)) {
+        moduleContent.querySelector("#visitorVerification").innerHTML = `<p class="error-inline">Enter the 4-digit visitor code.</p>`;
         return;
       }
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({ video:{ facingMode:"environment" } });
-        video.srcObject = stream;
-        video.hidden = false;
-        status.textContent = "Camera active. Point at a visitor QR pass.";
-        const detector = new BarcodeDetector({ formats:["qr_code"] });
-        const scan = async () => {
-          if (!video.srcObject) return;
-          try {
-            const found = await detector.detect(video);
-            if (found[0]?.rawValue) {
-              moduleContent.querySelector("#visitorPassPayload").value = found[0].rawValue;
-              await verifyPayload(found[0].rawValue);
-              stream.getTracks().forEach(track => track.stop());
-              video.srcObject = null;
-              video.hidden = true;
-              status.textContent = "QR pass scanned.";
-              return;
-            }
-          } catch {}
-          requestAnimationFrame(scan);
-        };
-        scan();
-      } catch(error) { status.textContent = `Camera unavailable: ${error.message}. Use manual entry.`; }
+      verifyCode(code);
     });
     moduleContent.querySelectorAll("[data-v-audit]").forEach(button => button.addEventListener("click", async () => {
       const output = moduleContent.querySelector("#visitorAuditList");
@@ -5244,7 +5235,6 @@ function bindAppEvents() {
       submit.disabled = false;
     }
   });
-  document.getElementById("closeStaffProfile").addEventListener("click", () => document.getElementById("staffProfileDialog").close());
   document.getElementById("cancelStaffEdit").addEventListener("click", () => document.getElementById("staffEditDialog").close());
   document.querySelector('#staffEditForm [name="removeLegacyPhone"]').addEventListener("change", event => {
     document.querySelector('#staffEditForm [name="phone"]').disabled = event.currentTarget.checked;
@@ -5329,7 +5319,10 @@ async function loadWorkspace() {
     [state.dashboard, state.leads, state.properties] = await Promise.all(requests);
     document.querySelector("#leadForm select[name='property']").innerHTML = state.properties.map(property => `<option value="${escapeHtml(property.id)}">${escapeHtml(property.name)}</option>`).join("");
   }
-  if (state.user.role === "staff") state.staffId = state.user.staffId;
+  if (state.user.role === "staff") {
+    state.staffId = state.user.staffId;
+    state.properties = await api("/api/properties");
+  }
   configureWorkspace();
   bindAppEvents();
   if (state.user.role === "owner") {

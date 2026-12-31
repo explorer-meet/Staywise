@@ -1,8 +1,7 @@
 const http = require("node:http");
 const fs = require("node:fs");
 const path = require("node:path");
-const { createHash, randomBytes, randomUUID } = require("node:crypto");
-const QRCode = require("qrcode");
+const { randomBytes, randomUUID } = require("node:crypto");
 const database = require("./database");
 const auth = require("./auth");
 const { generatePaymentReceiptPdf } = require("./payment-receipt");
@@ -160,10 +159,6 @@ function validDate(value) {
   return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
 
-function hashVisitorToken(token) {
-  return createHash("sha256").update(token).digest("hex");
-}
-
 function visitorPassValidity(visitor) {
   const start = new Date(`${visitor.visitDate}T${visitor.expectedTime}:00`);
   const end = new Date(start.getTime() + visitor.validityMinutes * 60000);
@@ -245,6 +240,7 @@ function requiredRole(method, pathname) {
   if (pathname.startsWith("/api/staff/")) return "staff";
   if (pathname === "/api/staff") return "owner";
   if (pathname === "/api/residents") return null;
+  if (pathname === "/api/properties" && method === "GET") return ["owner", "staff"];
   if (pathname === "/api/visitors" || pathname.startsWith("/api/visitors/") ||
       pathname === "/api/visitor-notifications" || pathname === "/api/visitor-blacklist") return null;
   if (pathname === "/api/resident-profiles" || pathname.startsWith("/api/resident-profiles/") ||
@@ -842,7 +838,9 @@ async function handleApi(request, response, url) {
     return sendJson(response, 403, { error: user.status === "rejected" ? "Your owner registration was not approved." : "This account is currently disabled." });
   }
   const role = requiredRole(method, pathname);
-  if (role && user.role !== role) return sendJson(response, 403, { error: "Your account does not have access to this workspace." });
+  if (role && !(Array.isArray(role) ? role.includes(user.role) : user.role === role)) {
+    return sendJson(response, 403, { error: "Your account does not have access to this workspace." });
+  }
   if (!auth.sameOrigin(request)) return sendJson(response, 403, { error: "Cross-origin requests are not allowed." });
   if (!["GET", "HEAD", "OPTIONS"].includes(method) && !auth.hasValidCsrfToken(session, request)) {
     return sendJson(response, 403, { error: "Your session security token is invalid. Refresh and try again." });
@@ -1605,16 +1603,10 @@ async function handleApi(request, response, url) {
     if (!accessibleVisitors.some(item => item.id === visitorDecisionMatch[1])) {
       return sendJson(response,403,{error:"Visitor request not found or outside your assigned property access."});
     }
-    const token = decision === "approved" ? randomBytes(24).toString("base64url") : null;
-    const tokenHash = token ? hashVisitorToken(token) : null;
+    const passCode = decision === "approved" ? await database.generateUniqueVisitorPassCode(user.organizationId) : null;
     const issuedAt = decision === "approved" ? mysqlUtcDateTime() : null;
-    await database.decideVisitor({ id:visitorDecisionMatch[1], organizationId:user.organizationId, decision, actorUserId:user.id, actorRole:user.role, reason, tokenHash, passIssuedAt:issuedAt });
-    let visitor = null, qrDataUrl = null;
-    if (decision === "approved") {
-      visitor = await database.verifyVisitorPass(tokenHash);
-      qrDataUrl = await QRCode.toDataURL(JSON.stringify({ token, visitorId:visitor.id, propertyId:visitor.propertyId, visitDate:visitor.visitDate, expectedTime:visitor.expectedTime }));
-    }
-    return sendJson(response, 200, { decision, passToken:token, qrDataUrl });
+    await database.decideVisitor({ id:visitorDecisionMatch[1], organizationId:user.organizationId, decision, actorUserId:user.id, actorRole:user.role, reason, passCode, passIssuedAt:issuedAt });
+    return sendJson(response, 200, { decision, passCode });
   }
 
   const visitorPassMatch = pathname.match(/^\/api\/visitors\/([a-z0-9-]+)\/pass$/i);
@@ -1631,22 +1623,21 @@ async function handleApi(request, response, url) {
       const residentId = data.stays.find(stay => stay.status === "active")?.resident.id;
       if (visitor.residentId !== residentId) return sendJson(response, 403, { error: "This pass belongs to another resident." });
     }
-    if (visitor.status !== "approved") return sendJson(response, 409, { error: "A QR pass is available only for approved requests." });
-    const token = randomBytes(24).toString("base64url");
-    const issuedAt = mysqlUtcDateTime();
-    await database.issueVisitorPass({ id:visitor.id, organizationId, tokenHash:hashVisitorToken(token), passIssuedAt:issuedAt });
-    const qrDataUrl = await QRCode.toDataURL(JSON.stringify({ token, visitorId:visitor.id, propertyId:visitor.propertyId, visitDate:visitor.visitDate, expectedTime:visitor.expectedTime }));
-    return sendJson(response, 200, { passToken:token, qrDataUrl, visitor });
+    if (visitor.status !== "approved") return sendJson(response, 409, { error: "A visitor code is available only for approved requests." });
+    let passCode = visitor.passCode;
+    if (!passCode) {
+      passCode = await database.generateUniqueVisitorPassCode(organizationId);
+      await database.issueVisitorPass({ id:visitor.id, organizationId, passCode, passIssuedAt:mysqlUtcDateTime() });
+    }
+    return sendJson(response, 200, { passCode, visitor });
   }
 
   if (method === "POST" && pathname === "/api/visitors/verify") {
     if (user.role !== "staff") return sendJson(response, 403, { error: "Only staff can verify visitor passes." });
     const body = await readBody(request);
-    let payload;
-    try { payload = JSON.parse(cleanText(body.payload, 2000)); } catch { payload = { token:cleanText(body.payload || body.token, 100) }; }
-    const token = cleanText(payload.token || body.token, 100);
-    if (!token) return sendJson(response, 400, { error: "A QR pass token is required." });
-    const visitor = await database.verifyVisitorPass(hashVisitorToken(token));
+    const passCode = cleanText(body.code || body.payload || body.token, 4);
+    if (!/^\d{4}$/.test(passCode)) return sendJson(response, 400, { error: "Enter a valid 4-digit visitor code." });
+    const visitor = await database.verifyVisitorPass(passCode);
     if (!visitor) return sendJson(response, 404, { error: "Invalid visitor pass." });
     if (visitor.status === "rejected") return sendJson(response, 409, { error: "This visitor request was rejected." });
     if (visitor.status === "checked_out") return sendJson(response, 409, { error: "This pass has already been used and checked out." });
@@ -1660,13 +1651,11 @@ async function handleApi(request, response, url) {
   if (method === "POST" && visitorEntryMatch) {
     if (user.role !== "staff") return sendJson(response, 403, { error: "Only staff can record visitor entry and exit." });
     const body = await readBody(request);
-    let payload;
-    try { payload = JSON.parse(cleanText(body.payload, 2000)); } catch { payload = { token:cleanText(body.payload || body.token, 100) }; }
-    const token = cleanText(payload.token || body.token, 100);
-    if (!token) return sendJson(response, 400, { error: "A QR pass token is required." });
-    const visitor = await database.verifyVisitorPass(hashVisitorToken(token));
+    const passCode = cleanText(body.code || body.payload || body.token, 4);
+    if (!/^\d{4}$/.test(passCode)) return sendJson(response, 400, { error: "Enter a valid 4-digit visitor code." });
+    const visitor = await database.verifyVisitorPass(passCode);
     if (!visitor) return sendJson(response, 404, { error: "Visitor pass not found." });
-    if (visitor.id !== visitorEntryMatch[1]) return sendJson(response, 409, { error: "The scanned pass does not match this visitor request." });
+    if (visitor.id !== visitorEntryMatch[1]) return sendJson(response, 409, { error: "The visitor code does not match this visitor request." });
     if (visitorEntryMatch[2] === "check-in") {
       const validity = visitorPassValidity(visitor);
       if (!validity.valid) {

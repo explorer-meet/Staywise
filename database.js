@@ -1,6 +1,6 @@
 const fs = require("node:fs");
 const path = require("node:path");
-const { randomUUID } = require("node:crypto");
+const { randomUUID, randomInt } = require("node:crypto");
 const mysql = require("mysql2/promise");
 require("dotenv").config({ path: path.join(__dirname, ".env") });
 
@@ -2771,6 +2771,7 @@ function visitorMap(row) {
     validityMinutes: row.validity_minutes,
     status: row.status,
     rejectionReason: row.rejection_reason,
+    passCode: row.pass_code || null,
     passIssuedAt: isoDateTime(row.pass_issued_at),
     passUsedAt: isoDateTime(row.pass_used_at),
     checkedInAt: isoDateTime(row.checked_in_at),
@@ -2838,7 +2839,7 @@ async function createVisitor(input) {
   });
 }
 
-async function decideVisitor({ id, organizationId, decision, actorUserId, actorRole, reason, tokenHash, passIssuedAt }) {
+async function decideVisitor({ id, organizationId, decision, actorUserId, actorRole, reason, passCode, passIssuedAt }) {
   return transaction(async connection => {
     const [rows] = await connection.execute(
       "SELECT * FROM visitor_requests WHERE id = ? AND organization_id = ? FOR UPDATE",
@@ -2849,8 +2850,8 @@ async function decideVisitor({ id, organizationId, decision, actorUserId, actorR
     if (visitor.status !== "pending") throw Object.assign(new Error("Only pending visitor requests can be decided."), { statusCode: 409 });
     if (decision === "approved") {
       await connection.execute(
-        "UPDATE visitor_requests SET status='approved', approved_by_user_id=?, qr_token_hash=?, pass_issued_at=?, updated_at=UTC_TIMESTAMP(3) WHERE id=?",
-        [actorUserId, tokenHash, passIssuedAt, id]
+        "UPDATE visitor_requests SET status='approved', approved_by_user_id=?, pass_code=?, pass_issued_at=?, updated_at=UTC_TIMESTAMP(3) WHERE id=?",
+        [actorUserId, passCode, passIssuedAt, id]
       );
     } else {
       await connection.execute(
@@ -2866,7 +2867,7 @@ async function decideVisitor({ id, organizationId, decision, actorUserId, actorR
     if (residentRows[0]?.user_id) {
       await connection.execute(
         "INSERT INTO visitor_notifications (id,organization_id,visitor_id,recipient_user_id,recipient_role,type,message) VALUES (?, ?, ?, ?, 'resident', ?, ?)",
-        [randomUUID(),organizationId,id,residentRows[0].user_id,decision,decision === "approved" ? "Your visitor request was approved. A QR pass is now available." : `Your visitor request was rejected. ${reason}`]
+        [randomUUID(),organizationId,id,residentRows[0].user_id,decision,decision === "approved" ? "Your visitor request was approved. A 4-digit visitor code is now available." : `Your visitor request was rejected. ${reason}`]
       );
     }
     await insertStaffVisitorNotifications(connection, organizationId, visitor.property_id, id, decision, `Visitor request ${decision}: ${visitor.visitor_name}.`);
@@ -2874,22 +2875,34 @@ async function decideVisitor({ id, organizationId, decision, actorUserId, actorR
   });
 }
 
-async function verifyVisitorPass(tokenHash) {
+async function verifyVisitorPass(passCode) {
   const [rows] = await pool.execute(
     `SELECT v.*, p.name AS property_name, r.full_name AS resident_name
      FROM visitor_requests v JOIN properties p ON p.id=v.property_id JOIN residents r ON r.id=v.resident_id
-     WHERE v.qr_token_hash=? LIMIT 1`,
-    [tokenHash]
+     WHERE v.pass_code=? LIMIT 1`,
+    [passCode]
   );
   return visitorMap(rows[0]);
 }
 
-async function issueVisitorPass({ id, organizationId, tokenHash, passIssuedAt }) {
+async function issueVisitorPass({ id, organizationId, passCode, passIssuedAt }) {
   const [result] = await pool.execute(
-    "UPDATE visitor_requests SET qr_token_hash=?, pass_issued_at=?, pass_used_at=NULL, updated_at=UTC_TIMESTAMP(3) WHERE id=? AND organization_id=? AND status='approved'",
-    [tokenHash, passIssuedAt, id, organizationId]
+    "UPDATE visitor_requests SET pass_code=?, pass_issued_at=?, pass_used_at=NULL, updated_at=UTC_TIMESTAMP(3) WHERE id=? AND organization_id=? AND status='approved'",
+    [passCode, passIssuedAt, id, organizationId]
   );
   if (!result.affectedRows) throw Object.assign(new Error("An approved visitor pass could not be issued."), { statusCode: 409 });
+}
+
+async function generateUniqueVisitorPassCode() {
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    const passCode = String(randomInt(1000, 10000));
+    const [rows] = await pool.execute(
+      "SELECT id FROM visitor_requests WHERE pass_code=? LIMIT 1",
+      [passCode]
+    );
+    if (!rows.length) return passCode;
+  }
+  throw Object.assign(new Error("A unique visitor code could not be generated. Try again."), { statusCode: 409 });
 }
 
 async function updateVisitorEntry({ id, organizationId, action, actorUserId, actorRole, details }) {
@@ -3785,6 +3798,7 @@ module.exports = {
   decideVisitor,
   verifyVisitorPass,
   issueVisitorPass,
+  generateUniqueVisitorPassCode,
   updateVisitorEntry,
   listVisitorNotifications,
   createOverdueVisitorNotifications,
