@@ -142,6 +142,13 @@ test("owner can publish weekly mess menus and residents can see menu notices", a
   await expect(page.locator("#messMenuForm")).toBeVisible();
   await expect(page.locator("#messMenuProperty option")).toHaveCount(2);
   await page.locator("#messMenuProperty").selectOption(propertyId);
+  const skipCutoffForm = page.locator("#mealSkipCutoffForm");
+  await skipCutoffForm.locator('[name="breakfast"]').fill("00:00");
+  await skipCutoffForm.locator('[name="lunch"]').fill("11:00");
+  await skipCutoffForm.locator('[name="eveningSnacks"]').fill("16:00");
+  await skipCutoffForm.locator('[name="dinner"]').fill("19:00");
+  await skipCutoffForm.getByRole("button", { name: "Save cut-offs" }).click();
+  await expect(page.locator("#toast")).toContainText("Meal opt-out cutoff times saved");
   const menuDate = new Date();
   menuDate.setUTCDate(menuDate.getUTCDate() + 1);
   const dateValue = menuDate.toISOString().slice(0, 10);
@@ -185,6 +192,43 @@ test("owner can publish weekly mess menus and residents can see menu notices", a
   await residentPage.locator("#residentServicesToggle").click();
   await residentPage.locator('.nav-link[data-page="Food"]').click();
   await expect(residentPage.locator("#moduleContent")).toContainText("E2E updated lunch");
+  const mealSkipForm = residentPage.locator("#residentMealSkipForm");
+  await mealSkipForm.locator('[name="date"]').fill(dateValue);
+  await mealSkipForm.locator('[name="meals"][value="breakfast"]').check();
+  await mealSkipForm.locator('[name="meals"][value="eveningSnacks"]').check();
+  await mealSkipForm.getByRole("button", { name: "Submit meal skip request" }).click();
+  await expect(residentPage.locator("#residentMealSkipConfirmation")).toContainText("Breakfast, Evening snacks");
+  const duplicateSkipResponse = await residentPage.evaluate(async date => {
+    const response = await fetch("/api/occupier/meal-skips", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-CSRF-Token": state.csrfToken },
+      body: JSON.stringify({ date, meals: ["breakfast"] })
+    });
+    return response.status;
+  }, dateValue);
+  expect(duplicateSkipResponse).toBe(409);
+  await residentPage.setViewportSize({ width: 390, height: 844 });
+  expect(await residentPage.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await residentPage.setViewportSize({ width: 1280, height: 900 });
+  const lateCutoffResponse = await residentPage.evaluate(async () => {
+    const response = await fetch("/api/occupier/meal-skips", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-CSRF-Token": state.csrfToken },
+      body: JSON.stringify({ date: new Date().toISOString().slice(0, 10), meals: ["breakfast"] })
+    });
+    return { status: response.status, body: await response.json() };
+  });
+  expect(lateCutoffResponse.status).toBe(409);
+  expect(lateCutoffResponse.body.error).toContain("cutoff time has passed");
+  await page.locator('.nav-link[data-page="Mess menu"]').click();
+  await page.locator("#mealSkipDateFilter").fill(dateValue);
+  await page.locator("#mealSkipMealFilter").selectOption("breakfast");
+  await expect(page.locator("#mealSkipRequestRows tr")).toHaveCount(1);
+  await expect(page.locator("#mealSkipRequestRows")).toContainText("E2E Resident");
+  await expect(page.locator("#mealSkipRequestRows")).toContainText("A1");
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.setViewportSize({ width: 1280, height: 900 });
   const residentMenuMeals = residentPage.locator(".resident-mess-menu-day").first().locator(".resident-mess-meals");
   await expect(residentMenuMeals.locator(".resident-mess-meal")).toHaveCount(4);
   await expect(residentMenuMeals.locator(".resident-mess-meal strong")).toHaveText(["Breakfast", "Lunch", "Evening snacks", "Dinner"]);

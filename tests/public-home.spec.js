@@ -539,6 +539,15 @@ test("recent enquiries use readable status colors and refined source/action styl
   await expect(preview.locator(".lead-action.status-action-booking")).toHaveCSS("color", "rgb(40, 107, 71)");
   await expect(preview.locator(".lead-table thead th").first()).toHaveCSS("background-color", "rgb(251, 245, 243)");
   await expect(preview.getByRole("button", { name: /Open lead inbox/ })).toBeVisible();
+  await preview.getByRole("button", { name: "View" }).click();
+  await expect(page.locator("#leadDetailsDialog")).toBeVisible();
+  await expect(page.locator(".lead-details-identity")).toContainText("Purva");
+  await expect(page.locator("#leadDetailsContent")).toContainText("9876523285");
+  await expect(page.locator("#leadDetailsContent")).toContainText("Basera");
+  await page.getByRole("button", { name: "Close lead details" }).click();
+  await expect(page.locator("#leadDetailsDialog")).not.toBeVisible();
+  await expect(page.locator('[data-page="Mess menu"] .nav-icon svg')).toBeVisible();
+  await expect(page.locator('[data-page="Food"] .nav-icon svg')).toHaveCount(1);
 });
 
 test("public home supports search, listing details and account navigation", async ({ page }) => {
@@ -753,6 +762,10 @@ test("resident dashboard prioritizes rent and keeps its actions usable on mobile
     plan: { label: "Monthly", period: "month", foodIncluded: true, price: 12500 },
     serviceRequests,
     notices: []
+  } }));
+  await page.route("**/api/occupier/meal-skips", route => route.fulfill({ json: {
+    cutoffs: { breakfast: "07:00", lunch: "11:00", eveningSnacks: "16:00", dinner: "19:00" },
+    requests: []
   } }));
   await page.route("**/api/occupier/payments", route => route.fulfill({ json: [] }));
   await page.goto("/?page=Resident%20app");

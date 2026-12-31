@@ -2310,6 +2310,179 @@ async function decideStayRequest(input) {
   });
 }
 
+const MEAL_KEYS = ["breakfast", "lunch", "eveningSnacks", "dinner"];
+const DEFAULT_MEAL_CUTOFFS = {
+  breakfast: "07:00",
+  lunch: "11:00",
+  eveningSnacks: "16:00",
+  dinner: "19:00"
+};
+
+async function listOwnerMealSkips(organizationId, propertyId, filters = {}) {
+  const [propertyRows] = await pool.execute(
+    "SELECT id FROM properties WHERE id = ? AND organization_id = ?",
+    [propertyId, organizationId]
+  );
+  if (!propertyRows.length) {
+    const error = new Error("Property not found.");
+    error.statusCode = 404;
+    throw error;
+  }
+  const [cutoffRows] = await pool.execute(
+    "SELECT meal_key, TIME_FORMAT(cutoff_time, '%H:%i') AS cutoff_time FROM meal_skip_cutoffs WHERE property_id = ?",
+    [propertyId]
+  );
+  const cutoffs = { ...DEFAULT_MEAL_CUTOFFS };
+  for (const row of cutoffRows) cutoffs[row.meal_key] = row.cutoff_time;
+  const conditions = ["requests.property_id = ?"];
+  const parameters = [propertyId];
+  if (filters.date) {
+    conditions.push("requests.meal_date = ?");
+    parameters.push(filters.date);
+  }
+  if (filters.meal) {
+    conditions.push("requests.meal_key = ?");
+    parameters.push(filters.meal);
+  }
+  const [rows] = await pool.execute(
+    `SELECT requests.id, requests.stay_id, requests.meal_key,
+       DATE_FORMAT(requests.meal_date, '%Y-%m-%d') AS meal_date,
+       DATE_FORMAT(requests.requested_at, '%Y-%m-%dT%H:%i:%sZ') AS requested_at,
+       residents.full_name AS resident_name, stays.room, stays.bed
+     FROM meal_skip_requests requests
+     JOIN stays ON stays.id = requests.stay_id
+     JOIN residents ON residents.id = stays.resident_id
+     WHERE ${conditions.join(" AND ")}
+     ORDER BY requests.meal_date, FIELD(requests.meal_key, 'breakfast', 'lunch', 'eveningSnacks', 'dinner'), residents.full_name`,
+    parameters
+  );
+  return {
+    cutoffs,
+    requests: rows.map(row => ({
+      id: row.id,
+      stayId: row.stay_id,
+      meal: row.meal_key,
+      date: row.meal_date,
+      requestedAt: row.requested_at,
+      resident: row.resident_name,
+      room: row.room,
+      bed: row.bed
+    }))
+  };
+}
+
+async function saveOwnerMealSkipCutoffs(organizationId, propertyId, cutoffs) {
+  await transaction(async connection => {
+    const [propertyRows] = await connection.execute(
+      "SELECT id FROM properties WHERE id = ? AND organization_id = ? FOR UPDATE",
+      [propertyId, organizationId]
+    );
+    if (!propertyRows.length) {
+      const error = new Error("Property not found.");
+      error.statusCode = 404;
+      throw error;
+    }
+    for (const meal of MEAL_KEYS) {
+      await connection.execute(
+        `INSERT INTO meal_skip_cutoffs (property_id, meal_key, cutoff_time, updated_at)
+         VALUES (?, ?, ?, UTC_TIMESTAMP(3))
+         ON DUPLICATE KEY UPDATE cutoff_time = VALUES(cutoff_time), updated_at = VALUES(updated_at)`,
+        [propertyId, meal, cutoffs[meal]]
+      );
+    }
+  });
+}
+
+async function listResidentMealSkips(residentUserId, stayId) {
+  const [cutoffRows] = await pool.execute(
+    "SELECT meal_key, TIME_FORMAT(cutoff_time, '%H:%i') AS cutoff_time FROM meal_skip_cutoffs WHERE property_id = (SELECT property_id FROM stays WHERE id = ? AND status = 'active')",
+    [stayId]
+  );
+  const cutoffs = { ...DEFAULT_MEAL_CUTOFFS };
+  for (const row of cutoffRows) cutoffs[row.meal_key] = row.cutoff_time;
+  const [rows] = await pool.execute(
+    `SELECT requests.id, requests.meal_key,
+       DATE_FORMAT(requests.meal_date, '%Y-%m-%d') AS meal_date,
+       DATE_FORMAT(requests.requested_at, '%Y-%m-%dT%H:%i:%sZ') AS requested_at
+     FROM meal_skip_requests requests
+     JOIN stays ON stays.id = requests.stay_id
+     JOIN residents ON residents.id = stays.resident_id
+     WHERE requests.stay_id = ? AND residents.user_id = ?
+       AND requests.meal_date >= CURRENT_DATE()
+     ORDER BY requests.meal_date, FIELD(requests.meal_key, 'breakfast', 'lunch', 'eveningSnacks', 'dinner')`,
+    [stayId, residentUserId]
+  );
+  return {
+    cutoffs,
+    requests: rows.map(row => ({ id: row.id, meal: row.meal_key, date: row.meal_date, requestedAt: row.requested_at }))
+  };
+}
+
+async function createResidentMealSkips(input) {
+  return transaction(async connection => {
+    const [stayRows] = await connection.execute(
+      `SELECT stays.id, stays.property_id, stays.room
+       FROM stays
+       JOIN residents ON residents.id = stays.resident_id
+       WHERE stays.id = ? AND residents.user_id = ? AND stays.status = 'active'
+       FOR UPDATE`,
+      [input.stayId, input.residentUserId]
+    );
+    const stay = stayRows[0];
+    if (!stay) {
+      const error = new Error("An active resident stay is required to request a meal skip.");
+      error.statusCode = 403;
+      throw error;
+    }
+    const [[clock]] = await connection.query(
+      "SELECT DATE_FORMAT(CURRENT_DATE(), '%Y-%m-%d') AS today, TIME_FORMAT(CURRENT_TIME(), '%H:%i') AS db_clock"
+    );
+    if (input.date < clock.today) {
+      const error = new Error("Choose today or a future date.");
+      error.statusCode = 400;
+      throw error;
+    }
+    const results = [];
+    for (const request of input.meals) {
+      const [cutoffRows] = await connection.execute(
+        "SELECT TIME_FORMAT(cutoff_time, '%H:%i') AS cutoff_time FROM meal_skip_cutoffs WHERE property_id = ? AND meal_key = ?",
+        [stay.property_id, request.meal]
+      );
+      const cutoff = cutoffRows[0]?.cutoff_time || DEFAULT_MEAL_CUTOFFS[request.meal];
+      if (input.date === clock.today && clock.db_clock >= cutoff) {
+        const error = new Error(`The ${request.label} cutoff time has passed (${cutoff}).`);
+        error.statusCode = 409;
+        throw error;
+      }
+      results.push({ ...request, cutoff });
+    }
+    try {
+      for (const request of results) {
+        await connection.execute(
+          `INSERT INTO meal_skip_requests (id, property_id, stay_id, meal_key, meal_date, requested_at)
+           VALUES (?, ?, ?, ?, ?, UTC_TIMESTAMP(3))`,
+          [request.id, stay.property_id, stay.id, request.meal, input.date]
+        );
+      }
+    } catch (error) {
+      if (error.code !== "ER_DUP_ENTRY") throw error;
+      const conflict = new Error("One or more selected meals already have a skip request for that date. No new requests were saved.");
+      conflict.statusCode = 409;
+      throw conflict;
+    }
+    return results.map(request => ({
+      id: request.id,
+      propertyId: stay.property_id,
+      stayId: stay.id,
+      room: stay.room,
+      date: input.date,
+      meal: request.meal,
+      requestedAt: new Date().toISOString(),
+      cutoff: request.cutoff
+    }));
+  });
+}
+
 async function checkConnection() {
   await pool.query("SELECT 1");
   return true;
@@ -2317,6 +2490,1214 @@ async function checkConnection() {
 
 async function closeDatabase() {
   if (pool) await pool.end();
+}
+
+function profileMap(row) {
+  return {
+    residentId: row.resident_id,
+    fullName: row.full_name,
+    phone: row.phone,
+    email: row.email || "",
+    contactPhone: row.contact_phone || "",
+    emergencyName: row.emergency_name || "",
+    emergencyPhone: row.emergency_phone || "",
+    emergencyRelation: row.emergency_relation || "",
+    occupation: row.occupation || "",
+    employer: row.employer || "",
+    guarantorName: row.guarantor_name || "",
+    guarantorPhone: row.guarantor_phone || "",
+    guarantorRelation: row.guarantor_relation || "",
+    guarantorAddress: row.guarantor_address || "",
+    preferredLanguage: row.preferred_language || "",
+    address: row.address || "",
+    propertyId: row.property_id || null,
+    propertyName: row.property_name || "",
+    room: row.room || "",
+    stayId: row.stay_id || null,
+    stayStatus: row.stay_status || "",
+    updatedAt: isoDateTime(row.updated_at)
+  };
+}
+
+async function listResidentProfiles({ organizationId, residentUserId, propertyId, staffPropertyIds = [] }) {
+  const clauses = [];
+  const params = [];
+  if (organizationId && !residentUserId) { clauses.push("p.organization_id = ?"); params.push(organizationId); }
+  if (residentUserId) { clauses.push("r.user_id = ?"); params.push(residentUserId); }
+  if (propertyId) { clauses.push("s.property_id = ?"); params.push(propertyId); }
+  if (staffPropertyIds.length) { clauses.push(`s.property_id IN ${sqlIn(staffPropertyIds)}`); params.push(...staffPropertyIds); }
+  const [rows] = await pool.execute(
+    `SELECT r.id AS resident_id,r.full_name,r.phone,r.user_id,
+      rp.contact_phone,rp.email,rp.emergency_name,rp.emergency_phone,rp.emergency_relation,
+      rp.occupation,rp.employer,rp.guarantor_name,rp.guarantor_phone,rp.guarantor_relation,
+      rp.guarantor_address,rp.preferred_language,rp.address,rp.updated_at,
+      s.id AS stay_id,s.property_id,s.room,s.status AS stay_status,pr.name AS property_name
+     FROM residents r
+     LEFT JOIN resident_profiles rp ON rp.resident_id=r.id
+     LEFT JOIN stays s ON s.resident_id=r.id AND s.status='active'
+     LEFT JOIN properties pr ON pr.id=s.property_id
+     LEFT JOIN properties p ON p.id=s.property_id
+     WHERE ${clauses.length ? clauses.join(" AND ") : "1 = 1"}
+     ORDER BY r.full_name`,
+    params
+  );
+  return rows.map(profileMap);
+}
+
+async function getResidentProfile(residentId, organizationId) {
+  const [rows] = await pool.execute(
+    `SELECT r.id AS resident_id,r.full_name,r.phone,r.user_id,
+      rp.contact_phone,rp.email,rp.emergency_name,rp.emergency_phone,rp.emergency_relation,
+      rp.occupation,rp.employer,rp.guarantor_name,rp.guarantor_phone,rp.guarantor_relation,
+      rp.guarantor_address,rp.preferred_language,rp.address,rp.updated_at,
+      s.id AS stay_id,s.property_id,s.room,s.status AS stay_status,pr.name AS property_name
+     FROM residents r LEFT JOIN resident_profiles rp ON rp.resident_id=r.id
+     LEFT JOIN stays s ON s.resident_id=r.id AND s.status='active'
+     LEFT JOIN properties pr ON pr.id=s.property_id
+     LEFT JOIN properties p ON p.id=s.property_id
+     WHERE r.id=? AND (p.organization_id=? OR ? IS NULL) LIMIT 1`,
+    [residentId, organizationId, organizationId]
+  );
+  return profileMap(rows[0]);
+}
+
+async function saveResidentProfile(input) {
+  return transaction(async connection => {
+    await connection.execute(
+      `INSERT INTO resident_profiles
+       (resident_id,contact_phone,email,emergency_name,emergency_phone,emergency_relation,occupation,employer,guarantor_name,guarantor_phone,guarantor_relation,guarantor_address,preferred_language,address)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE contact_phone=VALUES(contact_phone),email=VALUES(email),emergency_name=VALUES(emergency_name),
+       emergency_phone=VALUES(emergency_phone),emergency_relation=VALUES(emergency_relation),occupation=VALUES(occupation),
+       employer=VALUES(employer),guarantor_name=VALUES(guarantor_name),guarantor_phone=VALUES(guarantor_phone),
+       guarantor_relation=VALUES(guarantor_relation),guarantor_address=VALUES(guarantor_address),
+       preferred_language=VALUES(preferred_language),address=VALUES(address),updated_at=UTC_TIMESTAMP(3)`,
+      [input.residentId,input.contactPhone,input.email,input.emergencyName,input.emergencyPhone,input.emergencyRelation,input.occupation,input.employer,input.guarantorName,input.guarantorPhone,input.guarantorRelation,input.guarantorAddress,input.preferredLanguage,input.address]
+    );
+    await connection.execute(
+      "INSERT INTO resident_profile_audit (id,resident_id,action,actor_user_id,actor_role,details) VALUES (?, ?, 'profile_updated', ?, ?, 'Resident profile updated')",
+      [randomUUID(),input.residentId,input.actorUserId,input.actorRole]
+    );
+  });
+}
+
+async function listResidentDocuments({ organizationId, residentId, propertyId, status, staffPropertyIds = [] }) {
+  const clauses = [];
+  const params = [];
+  if (organizationId) { clauses.push("d.organization_id=?"); params.push(organizationId); }
+  if (residentId) { clauses.push("d.resident_id=?"); params.push(residentId); }
+  if (propertyId) { clauses.push("d.property_id=?"); params.push(propertyId); }
+  if (status) { clauses.push("d.status=?"); params.push(status); }
+  if (staffPropertyIds.length) { clauses.push(`d.property_id IN ${sqlIn(staffPropertyIds)}`); params.push(...staffPropertyIds); }
+  const [rows] = await pool.execute(
+    `SELECT d.*,r.full_name AS resident_name,p.name AS property_name
+     FROM resident_documents d JOIN residents r ON r.id=d.resident_id JOIN properties p ON p.id=d.property_id
+     WHERE ${clauses.length ? clauses.join(" AND ") : "1 = 1"} ORDER BY d.created_at DESC`,
+    params
+  );
+  return rows.map(row => ({
+    id:row.id,residentId:row.resident_id,residentName:row.resident_name,propertyId:row.property_id,
+    propertyName:row.property_name,stayId:row.stay_id,documentType:row.document_type,title:row.title,
+    originalName:row.original_name,mimeType:row.mime_type,fileSize:row.file_size,expiryDate:row.expiry_date,
+    status:row.status,rejectionReason:row.rejection_reason,verifiedAt:isoDateTime(row.verified_at),
+    createdAt:isoDateTime(row.created_at),updatedAt:isoDateTime(row.updated_at)
+  }));
+}
+
+async function createResidentDocument(input) {
+  return transaction(async connection => {
+    const id = randomUUID();
+    await connection.execute(
+      `INSERT INTO resident_documents
+       (id,organization_id,property_id,stay_id,resident_id,document_type,title,original_name,stored_name,mime_type,file_size,file_path,expiry_date,status,uploaded_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`,
+      [id,input.organizationId,input.propertyId,input.stayId,input.residentId,input.documentType,input.title,input.originalName,input.storedName,input.mimeType,input.fileSize,input.filePath,input.expiryDate,input.uploadedBy]
+    );
+    await connection.execute(
+      "INSERT INTO resident_profile_audit (id,resident_id,document_id,action,actor_user_id,actor_role,details) VALUES (?, ?, ?, 'document_uploaded', ?, ?, 'Document uploaded')",
+      [randomUUID(),input.residentId,id,input.uploadedBy,input.actorRole]
+    );
+    const [recipients] = await connection.execute(
+      `SELECT u.id,u.role FROM users u WHERE u.organization_id=? AND u.role='owner'
+       UNION
+       SELECT u.id,u.role FROM users u JOIN staff s ON s.user_id=u.id JOIN staff_properties sp ON sp.staff_id=s.id
+       WHERE u.organization_id=? AND u.role='staff' AND sp.property_id=?`,
+      [input.organizationId,input.organizationId,input.propertyId]
+    );
+    for (const recipient of recipients) {
+      await connection.execute(
+        "INSERT INTO resident_document_notifications (id,organization_id,resident_id,document_id,recipient_user_id,recipient_role,type,message) VALUES (?, ?, ?, ?, ?, ?, 'document_uploaded', ?)",
+        [randomUUID(),input.organizationId,input.residentId,id,recipient.id,recipient.role,`A new ${input.documentType.replace(/_/g," ")} document was uploaded for verification.`]
+      );
+    }
+    return id;
+  });
+}
+
+async function getResidentDocument(id, organizationId) {
+  const [rows] = await pool.execute(
+    `SELECT d.*,r.full_name AS resident_name,p.name AS property_name
+     FROM resident_documents d JOIN residents r ON r.id=d.resident_id JOIN properties p ON p.id=d.property_id
+     WHERE d.id=? AND (d.organization_id=? OR ? IS NULL) LIMIT 1`,
+    [id, organizationId, organizationId]
+  );
+  const row = rows[0];
+  if (!row) return null;
+  return { id:row.id,organizationId:row.organization_id,propertyId:row.property_id,propertyName:row.property_name,
+    stayId:row.stay_id,residentId:row.resident_id,residentName:row.resident_name,documentType:row.document_type,
+    title:row.title,originalName:row.original_name,storedName:row.stored_name,mimeType:row.mime_type,
+    fileSize:row.file_size,filePath:row.file_path,expiryDate:row.expiry_date,status:row.status,
+    rejectionReason:row.rejection_reason,verifiedBy:row.verified_by,verifiedAt:isoDateTime(row.verified_at),
+    uploadedBy:row.uploaded_by,createdAt:isoDateTime(row.created_at),updatedAt:isoDateTime(row.updated_at) };
+}
+
+async function verifyResidentDocument(input) {
+  return transaction(async connection => {
+    const [rows] = await connection.execute("SELECT * FROM resident_documents WHERE id=? AND (organization_id=? OR ? IS NULL) FOR UPDATE", [input.id,input.organizationId,input.organizationId]);
+    if (!rows[0]) throw Object.assign(new Error("Document not found."), { statusCode:404 });
+    await connection.execute(
+      "UPDATE resident_documents SET status=?, rejection_reason=?, verified_by=?, verified_at=UTC_TIMESTAMP(3), updated_at=UTC_TIMESTAMP(3) WHERE id=?",
+      [input.status,input.reason,input.actorUserId,input.id]
+    );
+    await connection.execute(
+      "INSERT INTO resident_profile_audit (id,resident_id,document_id,action,actor_user_id,actor_role,details) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      [randomUUID(),rows[0].resident_id,input.id,`document_${input.status}`,input.actorUserId,input.actorRole,input.reason || `Document ${input.status}`]
+    );
+    const [residentRows] = await connection.execute("SELECT user_id FROM residents WHERE id=?", [rows[0].resident_id]);
+    if (residentRows[0]?.user_id) {
+      await connection.execute(
+        "INSERT INTO resident_document_notifications (id,organization_id,resident_id,document_id,recipient_user_id,recipient_role,type,message) VALUES (?, ?, ?, ?, ?, 'resident', ?, ?)",
+        [randomUUID(),input.organizationId,rows[0].resident_id,input.id,residentRows[0].user_id,`document_${input.status}`,input.status === "approved" ? "Your document was approved." : input.status === "rejected" ? `Your document was rejected. ${input.reason}` : "Your document has expired."]
+      );
+    }
+  });
+}
+
+async function listResidentDocumentNotifications(userId) {
+  const [rows] = await pool.execute(
+    "SELECT * FROM resident_document_notifications WHERE recipient_user_id=? ORDER BY created_at DESC LIMIT 30",
+    [userId]
+  );
+  return rows.map(row => ({ id:row.id,type:row.type,message:row.message,createdAt:isoDateTime(row.created_at) }));
+}
+
+async function createExpiryResidentNotifications({ userId, role, organizationId }) {
+  return transaction(async connection => {
+    let recipientClauses = ["u.id=?"];
+    let recipientParams = [userId];
+    if (role === "staff") {
+      recipientClauses = ["u.id=?", "sp.staff_id=(SELECT id FROM staff WHERE user_id=?)"];
+      recipientParams = [userId,userId];
+    }
+    const [docs] = await connection.execute(
+      `SELECT d.id,d.organization_id,d.resident_id,d.title,d.expiry_date,r.user_id AS resident_user_id,
+       p.organization_id AS property_org
+       FROM resident_documents d JOIN residents r ON r.id=d.resident_id
+       JOIN properties p ON p.id=d.property_id
+       WHERE d.expiry_date BETWEEN UTC_DATE() AND DATE_ADD(UTC_DATE(),INTERVAL 30 DAY)
+       AND d.status IN ('pending','approved') AND p.organization_id=?`,
+      [organizationId]
+    );
+    for (const doc of docs) {
+      const recipients = role === "resident"
+        ? doc.resident_user_id === userId ? [userId] : []
+        : role === "staff"
+          ? await (async () => {
+            const [staffRows] = await connection.execute(
+              "SELECT 1 FROM staff s JOIN staff_properties sp ON sp.staff_id=s.id JOIN users u ON u.id=s.user_id WHERE u.id=? AND sp.property_id=(SELECT property_id FROM resident_documents WHERE id=?)",
+              [userId,doc.id]
+            );
+            return staffRows.length ? [userId] : [];
+          })()
+          : [userId];
+      for (const recipient of recipients) {
+        const [existing] = await connection.execute(
+          "SELECT id FROM resident_document_notifications WHERE recipient_user_id=? AND document_id=? AND type='document_expiring' LIMIT 1",
+          [recipient,doc.id]
+        );
+        if (!existing.length) {
+          await connection.execute(
+            "INSERT INTO resident_document_notifications (id,organization_id,resident_id,document_id,recipient_user_id,recipient_role,type,message) VALUES (?, ?, ?, ?, ?, ?, 'document_expiring', ?)",
+            [randomUUID(),doc.organization_id,doc.resident_id,doc.id,recipient,role,`Document "${doc.title}" expires on ${doc.expiry_date}.`]
+          );
+        }
+      }
+    }
+  });
+}
+
+async function deleteResidentDocument(input) {
+  return transaction(async connection => {
+    const [rows] = await connection.execute("SELECT * FROM resident_documents WHERE id=? AND (organization_id=? OR ? IS NULL) FOR UPDATE", [input.id,input.organizationId,input.organizationId]);
+    if (!rows[0]) throw Object.assign(new Error("Document not found."), { statusCode:404 });
+    await connection.execute("DELETE FROM resident_documents WHERE id=?", [input.id]);
+    await connection.execute(
+      "INSERT INTO resident_profile_audit (id,resident_id,document_id,action,actor_user_id,actor_role,details) VALUES (?, ?, NULL, 'document_deleted', ?, ?, 'Document deleted')",
+      [randomUUID(),rows[0].resident_id,input.actorUserId,input.actorRole]
+    );
+    return rows[0].file_path;
+  });
+}
+
+async function listResidentAudit(residentId, organizationId) {
+  const [rows] = await pool.execute(
+    `SELECT a.* FROM resident_profile_audit a JOIN residents r ON r.id=a.resident_id
+     JOIN stays s ON s.resident_id=r.id AND s.status='active' JOIN properties p ON p.id=s.property_id
+     WHERE a.resident_id=? AND p.organization_id=? ORDER BY a.created_at DESC`,
+    [residentId, organizationId]
+  );
+  return rows.map(row => ({ id:row.id,documentId:row.document_id,action:row.action,actorRole:row.actor_role,details:row.details,createdAt:isoDateTime(row.created_at) }));
+}
+
+function visitorMap(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    organizationId: row.organization_id,
+    propertyId: row.property_id,
+    propertyName: row.property_name,
+    stayId: row.stay_id,
+    residentId: row.resident_id,
+    residentName: row.resident_name,
+    room: row.room,
+    visitorName: row.visitor_name,
+    phone: row.phone,
+    photoIdType: row.photo_id_type,
+    photoIdNumber: row.photo_id_number,
+    vehicleDetails: row.vehicle_details,
+    purpose: row.purpose,
+    visitDate: row.visit_date instanceof Date ? row.visit_date.toISOString().slice(0, 10) : String(row.visit_date).slice(0, 10),
+    expectedTime: String(row.expected_time).slice(0, 5),
+    validityMinutes: row.validity_minutes,
+    status: row.status,
+    rejectionReason: row.rejection_reason,
+    passIssuedAt: isoDateTime(row.pass_issued_at),
+    passUsedAt: isoDateTime(row.pass_used_at),
+    checkedInAt: isoDateTime(row.checked_in_at),
+    checkedOutAt: isoDateTime(row.checked_out_at),
+    createdAt: isoDateTime(row.created_at),
+    updatedAt: isoDateTime(row.updated_at)
+  };
+}
+
+async function listVisitors({ organizationId, propertyId, status, search, date, residentId, staffPropertyIds = [] }) {
+  const clauses = ["v.organization_id = ?"];
+  const params = [organizationId];
+  if (propertyId) { clauses.push("v.property_id = ?"); params.push(propertyId); }
+  if (status) { clauses.push("v.status = ?"); params.push(status); }
+  if (date) { clauses.push("v.visit_date = ?"); params.push(date); }
+  if (residentId) { clauses.push("v.resident_id = ?"); params.push(residentId); }
+  if (staffPropertyIds.length) { clauses.push(`v.property_id IN ${sqlIn(staffPropertyIds)}`); params.push(...staffPropertyIds); }
+  if (search) {
+    clauses.push("(v.visitor_name LIKE ? OR v.phone LIKE ? OR r.full_name LIKE ? OR v.room LIKE ? OR p.name LIKE ?)");
+    params.push(`%${search}%`, `%${search}%`, `%${search}%`, `%${search}%`, `%${search}%`);
+  }
+  const [rows] = await pool.execute(
+    `SELECT v.*, p.name AS property_name, r.full_name AS resident_name
+     FROM visitor_requests v JOIN properties p ON p.id = v.property_id
+     JOIN residents r ON r.id = v.resident_id
+     WHERE ${clauses.join(" AND ")}
+     ORDER BY v.visit_date DESC, v.expected_time DESC, v.created_at DESC`,
+    params
+  );
+  return rows.map(visitorMap);
+}
+
+async function createVisitor(input) {
+  return transaction(async connection => {
+    const [duplicate] = await connection.execute(
+      `SELECT id FROM visitor_requests WHERE stay_id = ? AND phone = ? AND visit_date = ? AND expected_time = ? AND status IN ('pending','approved','checked_in') LIMIT 1`,
+      [input.stayId, input.phone, input.visitDate, input.expectedTime]
+    );
+    if (duplicate.length) throw Object.assign(new Error("This visitor is already registered for the same stay date and time."), { statusCode: 409 });
+    const [blacklisted] = await connection.execute(
+      "SELECT id FROM visitor_blacklist WHERE organization_id = ? AND phone = ? LIMIT 1",
+      [input.organizationId, input.phone]
+    );
+    if (blacklisted.length) throw Object.assign(new Error("This visitor is blacklisted and cannot be registered."), { statusCode: 409 });
+    const id = randomUUID();
+    await connection.execute(
+      `INSERT INTO visitor_requests
+       (id,organization_id,property_id,stay_id,resident_id,room,visitor_name,phone,photo_id_type,photo_id_number,vehicle_details,purpose,visit_date,expected_time,validity_minutes,status,registered_by_user_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`,
+      [id,input.organizationId,input.propertyId,input.stayId,input.residentId,input.room,input.visitorName,input.phone,input.photoIdType,input.photoIdNumber,input.vehicleDetails,input.purpose,input.visitDate,input.expectedTime,input.validityMinutes,input.registeredByUserId]
+    );
+    await connection.execute(
+      "INSERT INTO visitor_audit_logs (id,visitor_id,action,actor_user_id,actor_role,details) VALUES (?, ?, 'registered', ?, ?, 'Visitor request registered')",
+      [randomUUID(), id, input.registeredByUserId, input.actorRole]
+    );
+    const [residentRows] = await connection.execute("SELECT user_id FROM residents WHERE id = ?", [input.residentId]);
+    if (residentRows[0]?.user_id) {
+      await connection.execute(
+        "INSERT INTO visitor_notifications (id,organization_id,visitor_id,recipient_user_id,recipient_role,type,message) VALUES (?, ?, ?, ?, 'resident','submitted','Your visitor request was submitted and is pending approval.')",
+        [randomUUID(), input.organizationId, id, residentRows[0].user_id]
+      );
+    }
+    await insertStaffVisitorNotifications(connection, input.organizationId, input.propertyId, id, "submitted", `${input.visitorName} submitted a visitor request for ${input.visitDate}.`);
+    return id;
+  });
+}
+
+async function decideVisitor({ id, organizationId, decision, actorUserId, actorRole, reason, tokenHash, passIssuedAt }) {
+  return transaction(async connection => {
+    const [rows] = await connection.execute(
+      "SELECT * FROM visitor_requests WHERE id = ? AND organization_id = ? FOR UPDATE",
+      [id, organizationId]
+    );
+    const visitor = rows[0];
+    if (!visitor) throw Object.assign(new Error("Visitor request not found."), { statusCode: 404 });
+    if (visitor.status !== "pending") throw Object.assign(new Error("Only pending visitor requests can be decided."), { statusCode: 409 });
+    if (decision === "approved") {
+      await connection.execute(
+        "UPDATE visitor_requests SET status='approved', approved_by_user_id=?, qr_token_hash=?, pass_issued_at=?, updated_at=UTC_TIMESTAMP(3) WHERE id=?",
+        [actorUserId, tokenHash, passIssuedAt, id]
+      );
+    } else {
+      await connection.execute(
+        "UPDATE visitor_requests SET status='rejected', approved_by_user_id=?, rejection_reason=?, updated_at=UTC_TIMESTAMP(3) WHERE id=?",
+        [actorUserId, reason, id]
+      );
+    }
+    await connection.execute(
+      "INSERT INTO visitor_audit_logs (id,visitor_id,action,actor_user_id,actor_role,details) VALUES (?, ?, ?, ?, ?, ?)",
+      [randomUUID(),id,decision,actorUserId,actorRole,reason || `Visitor request ${decision}`]
+    );
+    const [residentRows] = await connection.execute("SELECT user_id FROM residents WHERE id = ?", [visitor.resident_id]);
+    if (residentRows[0]?.user_id) {
+      await connection.execute(
+        "INSERT INTO visitor_notifications (id,organization_id,visitor_id,recipient_user_id,recipient_role,type,message) VALUES (?, ?, ?, ?, 'resident', ?, ?)",
+        [randomUUID(),organizationId,id,residentRows[0].user_id,decision,decision === "approved" ? "Your visitor request was approved. A QR pass is now available." : `Your visitor request was rejected. ${reason}`]
+      );
+    }
+    await insertStaffVisitorNotifications(connection, organizationId, visitor.property_id, id, decision, `Visitor request ${decision}: ${visitor.visitor_name}.`);
+    return visitor;
+  });
+}
+
+async function verifyVisitorPass(tokenHash) {
+  const [rows] = await pool.execute(
+    `SELECT v.*, p.name AS property_name, r.full_name AS resident_name
+     FROM visitor_requests v JOIN properties p ON p.id=v.property_id JOIN residents r ON r.id=v.resident_id
+     WHERE v.qr_token_hash=? LIMIT 1`,
+    [tokenHash]
+  );
+  return visitorMap(rows[0]);
+}
+
+async function issueVisitorPass({ id, organizationId, tokenHash, passIssuedAt }) {
+  const [result] = await pool.execute(
+    "UPDATE visitor_requests SET qr_token_hash=?, pass_issued_at=?, pass_used_at=NULL, updated_at=UTC_TIMESTAMP(3) WHERE id=? AND organization_id=? AND status='approved'",
+    [tokenHash, passIssuedAt, id, organizationId]
+  );
+  if (!result.affectedRows) throw Object.assign(new Error("An approved visitor pass could not be issued."), { statusCode: 409 });
+}
+
+async function updateVisitorEntry({ id, organizationId, action, actorUserId, actorRole, details }) {
+  return transaction(async connection => {
+    const [rows] = await connection.execute("SELECT * FROM visitor_requests WHERE id=? AND organization_id=? FOR UPDATE", [id, organizationId]);
+    const visitor = rows[0];
+    if (!visitor) throw Object.assign(new Error("Visitor pass not found."), { statusCode: 404 });
+    if (action === "check_in") {
+      if (visitor.status !== "approved" || visitor.pass_used_at) throw Object.assign(new Error("This pass is not available for check-in."), { statusCode: 409 });
+      await connection.execute("UPDATE visitor_requests SET status='checked_in', pass_used_at=UTC_TIMESTAMP(3), checked_in_at=UTC_TIMESTAMP(3), updated_at=UTC_TIMESTAMP(3) WHERE id=?", [id]);
+    } else {
+      if (visitor.status !== "checked_in") throw Object.assign(new Error("This visitor is not currently checked in."), { statusCode: 409 });
+      await connection.execute("UPDATE visitor_requests SET status='checked_out', checked_out_at=UTC_TIMESTAMP(3), updated_at=UTC_TIMESTAMP(3) WHERE id=?", [id]);
+    }
+    await connection.execute(
+      "INSERT INTO visitor_audit_logs (id,visitor_id,action,actor_user_id,actor_role,details) VALUES (?, ?, ?, ?, ?, ?)",
+      [randomUUID(),id,action,actorUserId,actorRole,details]
+    );
+    const [residentRows] = await connection.execute("SELECT user_id FROM residents WHERE id = ?", [visitor.resident_id]);
+    if (residentRows[0]?.user_id) {
+      await connection.execute(
+        "INSERT INTO visitor_notifications (id,organization_id,visitor_id,recipient_user_id,recipient_role,type,message) VALUES (?, ?, ?, ?, 'resident', ?, ?)",
+        [randomUUID(),organizationId,id,residentRows[0].user_id,action === "check_in" ? "arrived" : "checked_out",action === "check_in" ? `${visitor.visitor_name} has arrived and checked in.` : `${visitor.visitor_name} has checked out.`]
+      );
+    }
+    await insertStaffVisitorNotifications(connection, organizationId, visitor.property_id, id, action, `${visitor.visitor_name} ${action === "check_in" ? "checked in" : "checked out"}.`);
+    return visitor;
+  });
+}
+
+async function listVisitorNotifications(userId) {
+  const [rows] = await pool.execute(
+    "SELECT * FROM visitor_notifications WHERE recipient_user_id=? ORDER BY created_at DESC LIMIT 50",
+    [userId]
+  );
+  return rows.map(row => ({ id:row.id, visitorId:row.visitor_id, type:row.type, message:row.message, readAt:isoDateTime(row.read_at), createdAt:isoDateTime(row.created_at) }));
+}
+
+async function insertStaffVisitorNotifications(connection, organizationId, propertyId, visitorId, type, message) {
+  const [staffRows] = await connection.execute(
+    `SELECT DISTINCT staff.user_id FROM staff JOIN users ON users.id=staff.user_id
+     JOIN staff_properties ON staff_properties.staff_id=staff.id
+     WHERE staff_properties.property_id=? AND staff.active=TRUE AND users.status='active'`,
+    [propertyId]
+  );
+  for (const staff of staffRows) {
+    await connection.execute(
+      "INSERT INTO visitor_notifications (id,organization_id,visitor_id,recipient_user_id,recipient_role,type,message) VALUES (?, ?, ?, ?, 'staff', ?, ?)",
+      [randomUUID(),organizationId,visitorId,staff.user_id,type,message]
+    );
+  }
+}
+
+async function createOverdueVisitorNotifications(userId) {
+  await pool.execute(
+    `INSERT INTO visitor_notifications (id,organization_id,visitor_id,recipient_user_id,recipient_role,type,message)
+     SELECT UUID(), v.organization_id, v.id, ?, 'staff', 'overdue',
+            CONCAT(v.visitor_name,' is overdue and still checked in.')
+     FROM visitor_requests v JOIN staff_properties sp ON sp.property_id=v.property_id
+     JOIN staff ON staff.id=sp.staff_id JOIN users ON users.id=staff.user_id
+     WHERE staff.user_id=? AND staff.active=TRUE AND users.status='active'
+       AND v.status='checked_in'
+       AND TIMESTAMP(v.visit_date,v.expected_time) + INTERVAL v.validity_minutes MINUTE < UTC_TIMESTAMP(3)
+       AND NOT EXISTS (
+         SELECT 1 FROM visitor_notifications n WHERE n.visitor_id=v.id AND n.recipient_user_id=? AND n.type='overdue'
+       )`,
+    [userId,userId,userId]
+  );
+}
+
+async function listVisitorBlacklist(organizationId) {
+  const [rows] = await pool.execute(
+    "SELECT * FROM visitor_blacklist WHERE organization_id=? ORDER BY blacklisted_at DESC",
+    [organizationId]
+  );
+  return rows.map(row => ({ id:row.id, visitorName:row.visitor_name, phone:row.phone, reason:row.reason, blacklistedAt:isoDateTime(row.blacklisted_at) }));
+}
+
+async function addVisitorBlacklist(input) {
+  const id = randomUUID();
+  await pool.execute(
+    "INSERT INTO visitor_blacklist (id,organization_id,visitor_name,phone,reason,blacklisted_by_user_id) VALUES (?, ?, ?, ?, ?, ?)",
+    [id,input.organizationId,input.visitorName,input.phone,input.reason,input.actorUserId]
+  );
+  return id;
+}
+
+async function getVisitorPolicy(propertyId) {
+  const [rows] = await pool.execute("SELECT * FROM visitor_policies WHERE property_id=? LIMIT 1", [propertyId]);
+  const row = rows[0];
+  return row ? { propertyId, visitingStart:String(row.visiting_start).slice(0,5), visitingEnd:String(row.visiting_end).slice(0,5), maxDurationMinutes:row.max_duration_minutes, requirePhotoId:Boolean(row.require_photo_id), allowWalkIn:Boolean(row.allow_walk_in) }
+    : { propertyId, visitingStart:"08:00", visitingEnd:"20:00", maxDurationMinutes:180, requirePhotoId:true, allowWalkIn:true };
+}
+
+async function saveVisitorPolicy(input) {
+  await pool.execute(
+    `INSERT INTO visitor_policies (property_id,visiting_start,visiting_end,max_duration_minutes,require_photo_id,allow_walk_in)
+     VALUES (?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE visiting_start=VALUES(visiting_start), visiting_end=VALUES(visiting_end),
+     max_duration_minutes=VALUES(max_duration_minutes), require_photo_id=VALUES(require_photo_id), allow_walk_in=VALUES(allow_walk_in), updated_at=UTC_TIMESTAMP(3)`,
+    [input.propertyId,input.visitingStart,input.visitingEnd,input.maxDurationMinutes,input.requirePhotoId,input.allowWalkIn]
+  );
+}
+
+async function listVisitorAudit(visitorId, organizationId) {
+  const [rows] = await pool.execute(
+    `SELECT a.* FROM visitor_audit_logs a JOIN visitor_requests v ON v.id=a.visitor_id
+     WHERE a.visitor_id=? AND v.organization_id=? ORDER BY a.created_at DESC`,
+    [visitorId, organizationId]
+  );
+  return rows.map(row => ({ id:row.id, action:row.action, actorRole:row.actor_role, details:row.details, createdAt:isoDateTime(row.created_at) }));
+}
+
+async function listElectricityMeters({ organizationId, propertyId, roomId, status, meterType, staffPropertyIds = [] }) {
+  const clauses = ["m.organization_id=?"];
+  const params = [organizationId];
+  if (propertyId) { clauses.push("m.property_id=?"); params.push(propertyId); }
+  if (roomId) { clauses.push("m.room_id=?"); params.push(roomId); }
+  if (status) { clauses.push("m.status=?"); params.push(status); }
+  if (meterType) { clauses.push("m.meter_type=?"); params.push(meterType); }
+  if (staffPropertyIds.length) { clauses.push(`m.property_id IN ${sqlIn(staffPropertyIds)}`); params.push(...staffPropertyIds); }
+  const [rows] = await pool.execute(
+    `SELECT m.*,p.name AS property_name,pr.room_label,
+      (SELECT COUNT(*) FROM electricity_meter_readings r WHERE r.meter_id=m.id) AS reading_count
+     FROM electricity_meters m JOIN properties p ON p.id=m.property_id
+     LEFT JOIN property_rooms pr ON pr.id=m.room_id
+     WHERE ${clauses.join(" AND ")} ORDER BY p.name,pr.room_label,m.meter_name`,
+    params
+  );
+  return rows.map(row => ({ id:row.id,propertyId:row.property_id,propertyName:row.property_name,roomId:row.room_id,roomName:row.room_label,
+    meterName:row.meter_name,serialNumber:row.serial_number,meterType:row.meter_type,status:row.status,
+    installationDate:String(row.installation_date).slice(0,10),initialReading:Number(row.initial_reading),
+    meterFactor:Number(row.meter_factor),currentReading:Number(row.current_reading),retiredAt:isoDateTime(row.retired_at),
+    replacementMeterId:row.replacement_meter_id,readingCount:Number(row.reading_count),createdAt:isoDateTime(row.created_at) }));
+}
+
+async function createElectricityMeter(input) {
+  return transaction(async connection => {
+    const id = randomUUID();
+    await connection.execute(
+      `INSERT INTO electricity_meters
+       (id,organization_id,property_id,room_id,meter_name,serial_number,meter_type,status,installation_date,initial_reading,meter_factor,current_reading,retired_at,created_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [id,input.organizationId,input.propertyId,input.roomId || null,input.meterName,input.serialNumber,input.meterType,input.status,input.installationDate,input.initialReading,input.meterFactor,input.initialReading,input.status==="retired"?input.installationDate:null,input.createdBy]
+    );
+    await connection.execute(
+      "INSERT INTO electricity_meter_audit (id,meter_id,action,actor_user_id,actor_role,details) VALUES (?, ?, 'meter_installed', ?, ?, ?)",
+      [randomUUID(),id,input.createdBy,input.actorRole,`Meter ${input.meterName} installed`]
+    );
+    return id;
+  });
+}
+
+async function createElectricityReading(input) {
+  return transaction(async connection => {
+    const [rows] = await connection.execute("SELECT * FROM electricity_meters WHERE id=? AND organization_id=? FOR UPDATE", [input.meterId,input.organizationId]);
+    const meter = rows[0];
+    if (!meter) throw Object.assign(new Error("Meter not found."), { statusCode:404 });
+    const previous = Number(meter.current_reading);
+    const current = Number(input.currentReading);
+    if (current < previous && !input.verificationConfirmed) throw Object.assign(new Error("Current reading cannot be lower than the previous reading without verification."), { statusCode:400 });
+    const factor = Number(input.meterFactor || meter.meter_factor);
+    const consumption = current < previous ? 0 : (current - previous) * factor;
+    await connection.execute(
+      "INSERT INTO electricity_meter_readings (id,meter_id,previous_reading,current_reading,meter_factor,consumption,reading_date,recorded_by,proof_path,proof_mime,proof_original_name,verification_status,suspicious,abnormal_reason,submitted_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(3))",
+      [randomUUID(),input.meterId,previous,current,factor,consumption,input.readingDate,input.recordedBy,input.proofPath || null,input.proofMime || null,input.proofOriginalName || null,input.verificationStatus || "pending",input.suspicious ? 1 : 0,input.abnormalReason || ""]
+    );
+    await connection.execute("UPDATE electricity_meters SET current_reading=?, meter_factor=?, updated_at=UTC_TIMESTAMP(3) WHERE id=?", [current,factor,input.meterId]);
+    await connection.execute(
+      "INSERT INTO electricity_meter_audit (id,meter_id,action,actor_user_id,actor_role,details) VALUES (?, ?, 'reading_updated', ?, ?, ?)",
+      [randomUUID(),input.meterId,input.recordedBy,input.actorRole,`Reading updated to ${current} with factor ${factor}`]
+    );
+    return { previousReading:previous,currentReading:current,meterFactor:factor,consumption };
+  });
+}
+
+async function replaceElectricityMeter(input) {
+  return transaction(async connection => {
+    const [oldRows] = await connection.execute("SELECT * FROM electricity_meters WHERE id=? AND organization_id=? FOR UPDATE", [input.oldMeterId,input.organizationId]);
+    if (!oldRows[0]) throw Object.assign(new Error("Existing meter not found."), { statusCode:404 });
+    const newId = randomUUID();
+    await connection.execute(
+      `INSERT INTO electricity_meters
+       (id,organization_id,property_id,room_id,meter_name,serial_number,meter_type,status,installation_date,initial_reading,meter_factor,current_reading,created_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?)`,
+      [newId,input.organizationId,oldRows[0].property_id,oldRows[0].room_id,input.meterName,input.serialNumber,oldRows[0].meter_type,input.effectiveDate,input.initialReading,input.meterFactor,input.initialReading,input.createdBy]
+    );
+    await connection.execute(
+      "UPDATE electricity_meters SET status='retired', retired_at=?, replacement_meter_id=? WHERE id=?",
+      [input.effectiveDate,newId,input.oldMeterId]
+    );
+    await connection.execute(
+      "INSERT INTO electricity_meter_audit (id,meter_id,action,actor_user_id,actor_role,details) VALUES (?, ?, 'meter_replaced', ?, ?, ?)",
+      [randomUUID(),input.oldMeterId,input.createdBy,input.actorRole,`Replaced by meter ${input.meterName} effective ${input.effectiveDate}`]
+    );
+    return newId;
+  });
+}
+
+async function createElectricityTariff(input) {
+  return transaction(async connection => {
+    const id = randomUUID();
+    await connection.execute(
+      `INSERT INTO electricity_tariffs
+       (id,organization_id,property_id,tariff_name,tariff_type,flat_rate,fixed_charge,additional_charge,effective_from,effective_to,status,created_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?)`,
+      [id,input.organizationId,input.propertyId,input.tariffName,input.tariffType,input.flatRate,input.fixedCharge,input.additionalCharge,input.effectiveFrom,input.effectiveTo || null,input.createdBy]
+    );
+    for (const [index,slab] of input.slabs.entries()) {
+      await connection.execute(
+        "INSERT INTO electricity_tariff_slabs (id,tariff_id,slab_from,slab_to,rate,sort_order) VALUES (?, ?, ?, ?, ?, ?)",
+        [randomUUID(),id,slab.from,slab.to || null,slab.rate,index]
+      );
+    }
+    await connection.execute(
+      "INSERT INTO electricity_meter_audit (id,tariff_id,action,actor_user_id,actor_role,details) VALUES (?, ?, 'tariff_created', ?, ?, ?)",
+      [randomUUID(),id,input.createdBy,input.actorRole,`Tariff ${input.tariffName} created`]
+    );
+    return id;
+  });
+}
+
+async function listElectricityTariffs(organizationId, propertyId) {
+  const clauses = ["t.organization_id=?"];
+  const params = [organizationId];
+  if (propertyId) { clauses.push("t.property_id=?"); params.push(propertyId); }
+  const [rows] = await pool.execute(
+    `SELECT t.*,p.name AS property_name FROM electricity_tariffs t JOIN properties p ON p.id=t.property_id
+     WHERE ${clauses.join(" AND ")} ORDER BY t.effective_from DESC`,
+    params
+  );
+  const [slabRows] = await pool.execute("SELECT * FROM electricity_tariff_slabs ORDER BY tariff_id,sort_order");
+  const slabsByTariff = new Map();
+  for (const row of slabRows) {
+    if (!slabsByTariff.has(row.tariff_id)) slabsByTariff.set(row.tariff_id, []);
+    slabsByTariff.get(row.tariff_id).push({ from:Number(row.slab_from),to:row.slab_to === null ? null:Number(row.slab_to),rate:Number(row.rate) });
+  }
+  return rows.map(row => ({ id:row.id,propertyId:row.property_id,propertyName:row.property_name,tariffName:row.tariff_name,
+    tariffType:row.tariff_type,flatRate:Number(row.flat_rate),fixedCharge:Number(row.fixed_charge),additionalCharge:Number(row.additional_charge),
+    effectiveFrom:String(row.effective_from).slice(0,10),effectiveTo:row.effective_to ? String(row.effective_to).slice(0,10) : null,
+    status:row.status,slabs:slabsByTariff.get(row.id) || [] }));
+}
+
+async function createElectricityAllocation(input) {
+  const id = randomUUID();
+  await pool.execute(
+    `INSERT INTO electricity_meter_allocations
+     (id,meter_id,stay_id,resident_id,allocation_type,percentage,custom_amount,effective_from,effective_to,created_by)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [id,input.meterId,input.stayId,input.residentId,input.allocationType,input.percentage || null,input.customAmount || null,input.effectiveFrom,input.effectiveTo || null,input.createdBy]
+  );
+  return id;
+}
+
+async function listElectricityAllocations(meterId) {
+  const [rows] = await pool.execute(
+    `SELECT a.*,r.full_name AS resident_name,s.room FROM electricity_meter_allocations a
+     JOIN residents r ON r.id=a.resident_id JOIN stays s ON s.id=a.stay_id
+     WHERE a.meter_id=? ORDER BY a.effective_from DESC`,
+    [meterId]
+  );
+  return rows.map(row => ({ id:row.id,meterId:row.meter_id,stayId:row.stay_id,residentId:row.resident_id,residentName:row.resident_name,
+    room:row.room,allocationType:row.allocation_type,percentage:row.percentage === null ? null:Number(row.percentage),
+    customAmount:row.custom_amount === null ? null:Number(row.custom_amount),effectiveFrom:String(row.effective_from).slice(0,10),
+    effectiveTo:row.effective_to ? String(row.effective_to).slice(0,10) : null }));
+}
+
+async function createElectricityBillingSnapshot(input) {
+  const id = randomUUID();
+  await pool.execute(
+    `INSERT INTO electricity_billing_snapshots
+     (id,organization_id,property_id,meter_id,stay_id,resident_id,tariff_id,billing_period,previous_reading,current_reading,meter_factor,consumption,allocation_type,allocation_percentage,tariff_snapshot,fixed_charge,additional_charge,charge_amount,bill_version_key,bill_status,due_date,outstanding_amount,created_by,source_correction_id,recalculation_of_bill_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [id,input.organizationId,input.propertyId,input.meterId,input.stayId,input.residentId,input.tariffId,input.billingPeriod,
+     input.previousReading,input.currentReading,input.meterFactor,input.consumption,input.allocationType,input.allocationPercentage || null,
+     JSON.stringify(input.tariffSnapshot),input.fixedCharge,input.additionalCharge,input.chargeAmount,input.billVersionKey || "original",
+     input.billStatus || "due",input.dueDate || null,input.chargeAmount,input.createdBy || null,input.sourceCorrectionId || null,input.recalculationOfBillId || null]
+  );
+  return id;
+}
+
+async function listElectricityBills({ organizationId, propertyId, roomId, residentId, period, status, staffPropertyIds = [] }) {
+  const clauses = ["b.organization_id=?"];
+  const params = [organizationId];
+  if (propertyId) { clauses.push("b.property_id=?"); params.push(propertyId); }
+  if (roomId) { clauses.push("m.room_id=?"); params.push(roomId); }
+  if (residentId) { clauses.push("b.resident_id=?"); params.push(residentId); }
+  if (period) { clauses.push("b.billing_period=?"); params.push(period); }
+  if (status) { clauses.push("b.bill_status=?"); params.push(status); }
+  if (staffPropertyIds.length) { clauses.push(`b.property_id IN ${sqlIn(staffPropertyIds)}`); params.push(...staffPropertyIds); }
+  const [rows] = await pool.execute(
+    `SELECT b.*,m.meter_name,m.serial_number,m.room_id,pr.room_label,p.name AS property_name,
+       r.full_name AS resident_name,s.room AS stay_room
+     FROM electricity_billing_snapshots b JOIN electricity_meters m ON m.id=b.meter_id
+     JOIN properties p ON p.id=b.property_id LEFT JOIN property_rooms pr ON pr.id=m.room_id
+     JOIN residents r ON r.id=b.resident_id JOIN stays s ON s.id=b.stay_id
+     WHERE ${clauses.join(" AND ")} ORDER BY b.billing_period DESC,b.created_at DESC`,
+    params
+  );
+  return rows.map(row => ({
+    id:row.id,organizationId:row.organization_id,propertyId:row.property_id,propertyName:row.property_name,
+    meterId:row.meter_id,meterName:row.meter_name,serialNumber:row.serial_number,roomId:row.room_id,
+    roomName:row.room_label || row.stay_room,stayId:row.stay_id,residentId:row.resident_id,
+    residentName:row.resident_name,billingPeriod:String(row.billing_period).slice(0,10),
+    previousReading:Number(row.previous_reading),currentReading:Number(row.current_reading),
+    meterFactor:Number(row.meter_factor),consumption:Number(row.consumption),allocationType:row.allocation_type,
+    allocationPercentage:row.allocation_percentage === null ? null:Number(row.allocation_percentage),
+    tariffSnapshot:typeof row.tariff_snapshot==="string"?JSON.parse(row.tariff_snapshot):row.tariff_snapshot,
+    fixedCharge:Number(row.fixed_charge),additionalCharge:Number(row.additional_charge),
+    chargeAmount:Number(row.charge_amount),billStatus:row.bill_status,dueDate:row.due_date ? String(row.due_date).slice(0,10) : null,
+    paidAmount:Number(row.paid_amount),outstandingAmount:Number(row.outstanding_amount),
+    paymentReference:row.payment_reference,paymentDate:row.payment_date ? String(row.payment_date).slice(0,10) : null,
+    disputeReason:row.dispute_reason,disputedAt:isoDateTime(row.disputed_at),billVersionKey:row.bill_version_key,
+    sourceCorrectionId:row.source_correction_id,recalculationOfBillId:row.recalculation_of_bill_id,
+    createdAt:isoDateTime(row.created_at)
+  }));
+}
+
+async function updateElectricityBill(input) {
+  return transaction(async connection => {
+    const [rows] = await connection.execute("SELECT * FROM electricity_billing_snapshots WHERE id=? AND organization_id=? FOR UPDATE", [input.billId,input.organizationId]);
+    if (!rows[0]) throw Object.assign(new Error("Electricity bill not found."), { statusCode:404 });
+    const bill = rows[0];
+    const nextStatus = input.status || bill.bill_status;
+    const paidAmount = input.paidAmount === undefined ? Number(bill.paid_amount) : Number(input.paidAmount);
+    const outstanding = Math.max(0, Number(bill.charge_amount) - paidAmount);
+    await connection.execute(
+      `UPDATE electricity_billing_snapshots SET bill_status=?, due_date=?, paid_amount=?, outstanding_amount=?,
+       payment_reference=?, payment_date=?, updated_at=UTC_TIMESTAMP(3) WHERE id=?`,
+      [nextStatus,input.dueDate || bill.due_date,paidAmount,outstanding,input.paymentReference || bill.payment_reference,input.paymentDate || bill.payment_date,input.billId]
+    );
+    await connection.execute(
+      "INSERT INTO electricity_bill_audit (id,bill_id,action,actor_user_id,actor_role,details) VALUES (?, ?, ?, ?, ?, ?)",
+      [randomUUID(),input.billId,input.action || "bill_status_updated",input.actorUserId,input.actorRole,input.details || `Bill status changed to ${nextStatus}`]
+    );
+  });
+}
+
+async function disputeElectricityBill(input) {
+  await pool.execute(
+    "UPDATE electricity_billing_snapshots SET bill_status='disputed', dispute_reason=?, disputed_by=?, disputed_at=UTC_TIMESTAMP(3), updated_at=UTC_TIMESTAMP(3) WHERE id=? AND organization_id=? AND resident_id=?",
+    [input.reason,input.actorUserId,input.billId,input.organizationId,input.residentId]
+  );
+  await pool.execute(
+    "INSERT INTO electricity_bill_audit (id,bill_id,action,actor_user_id,actor_role,details) VALUES (?, ?, 'bill_disputed', ?, ?, ?)",
+    [randomUUID(),input.billId,input.actorUserId,input.actorRole,input.reason]
+  );
+}
+
+async function createElectricityDispute(input) {
+  return transaction(async connection => {
+    const [billRows] = await connection.execute(
+      "SELECT id,organization_id,resident_id,charge_amount,bill_status FROM electricity_billing_snapshots WHERE id=? AND organization_id=? AND resident_id=? FOR UPDATE",
+      [input.billId,input.organizationId,input.residentId]
+    );
+    if (!billRows[0]) throw Object.assign(new Error("Electricity bill not found or outside your access."), { statusCode:404 });
+    const id=randomUUID();
+    await connection.execute(
+      `INSERT INTO electricity_disputes
+       (id,organization_id,bill_id,resident_id,submitted_by,category,description,status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'pending')`,
+      [id,input.organizationId,input.billId,input.residentId,input.submittedBy,input.category,input.description]
+    );
+    for(const evidence of input.evidence || []) {
+      await connection.execute(
+        "INSERT INTO electricity_dispute_evidence (id,dispute_id,original_name,stored_path,mime_type,file_size,uploaded_by) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        [randomUUID(),id,evidence.originalName,evidence.storedPath,evidence.mimeType,evidence.fileSize,input.submittedBy]
+      );
+    }
+    await connection.execute(
+      "INSERT INTO electricity_dispute_history (id,dispute_id,actor_user_id,actor_role,action,details) VALUES (?, ?, ?, ?, 'submitted', ?)",
+      [randomUUID(),id,input.submittedBy,input.actorRole,input.description]
+    );
+    await connection.execute(
+      "UPDATE electricity_billing_snapshots SET bill_status='disputed', dispute_reason=?, disputed_by=?, disputed_at=UTC_TIMESTAMP(3), updated_at=UTC_TIMESTAMP(3) WHERE id=?",
+      [input.description,input.submittedBy,input.billId]
+    );
+    const [owners]=await connection.execute("SELECT id FROM users WHERE organization_id=? AND role='owner' AND status='active'",[input.organizationId]);
+    for(const owner of owners) await connection.execute(
+      "INSERT INTO electricity_notifications (id,organization_id,recipient_user_id,recipient_role,type,message,bill_id,dispute_id) VALUES (?, ?, ?, 'owner', 'dispute_submitted', ?, ?, ?)",
+      [randomUUID(),input.organizationId,owner.id,`New electricity dispute submitted for bill ${input.billId}.`,input.billId,id]
+    );
+    return id;
+  });
+}
+
+async function listElectricityDisputes({ organizationId, residentId, staffId, propertyId, status, staffPropertyIds=[] }) {
+  const clauses=["d.organization_id=?"], params=[organizationId];
+  if(residentId){clauses.push("d.resident_id=?");params.push(residentId);}
+  if(staffId){clauses.push("d.assigned_staff_id=?");params.push(staffId);}
+  if(status){clauses.push("d.status=?");params.push(status);}
+  if(propertyId){clauses.push("b.property_id=?");params.push(propertyId);}
+  if(staffPropertyIds.length){clauses.push(`b.property_id IN ${sqlIn(staffPropertyIds)}`);params.push(...staffPropertyIds);}
+  const [rows]=await pool.execute(
+    `SELECT d.*,b.property_id,b.billing_period,b.charge_amount,b.resident_id AS bill_resident_id,
+      r.full_name AS resident_name,p.name AS property_name,u.full_name AS submitted_by_name,
+      s.name AS assigned_staff_name
+     FROM electricity_disputes d JOIN electricity_billing_snapshots b ON b.id=d.bill_id
+     JOIN residents r ON r.id=d.resident_id JOIN properties p ON p.id=b.property_id
+     JOIN users u ON u.id=d.submitted_by LEFT JOIN staff s ON s.id=d.assigned_staff_id
+     WHERE ${clauses.join(" AND ")} ORDER BY d.submitted_at DESC`,
+    params
+  );
+  const ids=rows.map(r=>r.id);
+  let evidence=[],responses=[],history=[];
+  if(ids.length){
+    const inIds=sqlIn(ids); const idParams=ids;
+    const [e]=await pool.execute(`SELECT * FROM electricity_dispute_evidence WHERE dispute_id IN ${inIds} ORDER BY uploaded_at`,idParams); evidence=e;
+    const [q]=await pool.execute(`SELECT q.*,u.full_name AS responder_name FROM electricity_dispute_responses q JOIN users u ON u.id=q.responder_user_id WHERE q.dispute_id IN ${inIds} ORDER BY q.created_at`,idParams); responses=q;
+    const [h]=await pool.execute(`SELECT h.*,u.full_name AS actor_name FROM electricity_dispute_history h LEFT JOIN users u ON u.id=h.actor_user_id WHERE h.dispute_id IN ${inIds} ORDER BY h.created_at`,idParams); history=h;
+  }
+  const evidenceBy=new Map(),responseBy=new Map(),historyBy=new Map();
+  evidence.forEach(e=>{if(!evidenceBy.has(e.dispute_id))evidenceBy.set(e.dispute_id,[]);evidenceBy.get(e.dispute_id).push({id:e.id,originalName:e.original_name,storedPath:e.stored_path,mimeType:e.mime_type,fileSize:e.file_size,uploadedAt:isoDateTime(e.uploaded_at)});});
+  responses.forEach(q=>{if(!responseBy.has(q.dispute_id))responseBy.set(q.dispute_id,[]);responseBy.get(q.dispute_id).push({id:q.id,responderRole:q.responder_role,responderName:q.responder_name,comment:q.comment,createdAt:isoDateTime(q.created_at)});});
+  history.forEach(h=>{if(!historyBy.has(h.dispute_id))historyBy.set(h.dispute_id,[]);historyBy.get(h.dispute_id).push({id:h.id,actorRole:h.actor_role,actorName:h.actor_name,action:h.action,details:h.details,createdAt:isoDateTime(h.created_at)});});
+  return rows.map(row=>({id:row.id,billId:row.bill_id,organizationId:row.organization_id,residentId:row.resident_id,residentName:row.resident_name,
+    propertyId:row.property_id,propertyName:row.property_name,billingPeriod:String(row.billing_period).slice(0,10),originalAmount:Number(row.charge_amount),
+    category:row.category,description:row.description,status:row.status,assignedStaffId:row.assigned_staff_id,assignedStaffName:row.assigned_staff_name,
+    assignedAt:isoDateTime(row.assigned_at),reviewedBy:row.reviewed_by,reviewedAt:isoDateTime(row.reviewed_at),
+    resolutionReason:row.resolution_reason,revisedAmount:row.revised_amount===null?null:Number(row.revised_amount),adjustmentAmount:Number(row.adjustment_amount),
+    revisedBillId:row.revised_bill_id,resolvedAt:isoDateTime(row.resolved_at),submittedAt:isoDateTime(row.submitted_at),
+    submittedByName:row.submitted_by_name,evidence:evidenceBy.get(row.id)||[],responses:responseBy.get(row.id)||[],history:historyBy.get(row.id)||[]}));
+}
+
+async function assignElectricityDispute(input) {
+  return transaction(async connection=>{
+    const [rows]=await connection.execute("SELECT * FROM electricity_disputes WHERE id=? AND organization_id=? FOR UPDATE",[input.disputeId,input.organizationId]);
+    if(!rows[0])throw Object.assign(new Error("Dispute not found."),{statusCode:404});
+    await connection.execute("UPDATE electricity_disputes SET assigned_staff_id=?,assigned_by=?,assigned_at=UTC_TIMESTAMP(3),status=IF(status='pending','under_review',status),updated_at=UTC_TIMESTAMP(3) WHERE id=?",[input.staffId,input.assignedBy,input.disputeId]);
+    await connection.execute("INSERT INTO electricity_dispute_history (id,dispute_id,actor_user_id,actor_role,action,details) VALUES (?, ?, ?, ?, 'assigned', ?)",[randomUUID(),input.disputeId,input.assignedBy,input.actorRole,`Assigned to staff ${input.staffId}`]);
+    const [staffRows]=await connection.execute("SELECT user_id FROM staff WHERE id=? AND active=TRUE",[input.staffId]);
+    if(staffRows[0]?.user_id)await connection.execute("INSERT INTO electricity_notifications (id,organization_id,recipient_user_id,recipient_role,type,message,dispute_id) VALUES (?, ?, ?, 'staff', 'dispute_assigned', ?, ?)",[randomUUID(),input.organizationId,staffRows[0].user_id,`Electricity dispute ${input.disputeId} assigned to you.`,input.disputeId]);
+    return true;
+  });
+}
+
+async function respondElectricityDispute(input) {
+  await pool.execute("INSERT INTO electricity_dispute_responses (id,dispute_id,responder_user_id,responder_role,comment) VALUES (?, ?, ?, ?, ?)",[randomUUID(),input.disputeId,input.responderUserId,input.actorRole,input.comment]);
+  await pool.execute("INSERT INTO electricity_dispute_history (id,dispute_id,actor_user_id,actor_role,action,details) VALUES (?, ?, ?, ?, 'response_added', ?)",[randomUUID(),input.disputeId,input.responderUserId,input.actorRole,input.comment]);
+  await pool.execute("UPDATE electricity_disputes SET status=IF(status='pending','under_review',status),updated_at=UTC_TIMESTAMP(3) WHERE id=? AND organization_id=?",[input.disputeId,input.organizationId]);
+  const [d]=await pool.execute("SELECT submitted_by FROM electricity_disputes WHERE id=? AND organization_id=?",[input.disputeId,input.organizationId]);
+  if(d[0])await pool.execute("INSERT INTO electricity_notifications (id,organization_id,recipient_user_id,recipient_role,type,message,dispute_id) VALUES (?, ?, ?, 'resident', 'dispute_response', ?, ?)",[randomUUID(),input.organizationId,d[0].submitted_by,`A new response was added to electricity dispute ${input.disputeId}.`,input.disputeId]);
+}
+
+async function resolveElectricityDispute(input) {
+  return transaction(async connection=>{
+    const [rows]=await connection.execute(
+      `SELECT d.*,b.* FROM electricity_disputes d JOIN electricity_billing_snapshots b ON b.id=d.bill_id
+       WHERE d.id=? AND d.organization_id=? FOR UPDATE`,
+      [input.disputeId,input.organizationId]
+    );
+    const dispute=rows[0]; if(!dispute)throw Object.assign(new Error("Dispute not found."),{statusCode:404});
+    if(["approved","rejected","partially_approved"].includes(dispute.status))throw Object.assign(new Error("Dispute already resolved."),{statusCode:409});
+    let revisedBillId=null,adjustment=0;
+    if(input.status==="approved"||input.status==="partially_approved"){
+      const revised=Number(input.revisedAmount);
+      if(!Number.isFinite(revised)||revised<0)throw Object.assign(new Error("A valid revised amount is required."),{statusCode:400});
+      revisedBillId=randomUUID(); adjustment=Math.max(0,Number(dispute.charge_amount)-revised);
+      const version=`dispute-${input.disputeId}`;
+      await connection.execute(
+        `INSERT INTO electricity_billing_snapshots
+         (id,organization_id,property_id,meter_id,stay_id,resident_id,tariff_id,billing_period,previous_reading,current_reading,meter_factor,consumption,allocation_type,allocation_percentage,tariff_snapshot,fixed_charge,additional_charge,charge_amount,bill_version_key,bill_status,due_date,paid_amount,outstanding_amount,payment_reference,payment_date,created_by,recalculation_of_bill_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)` ,
+        [revisedBillId,dispute.organization_id,dispute.property_id,dispute.meter_id,dispute.stay_id,dispute.resident_id,dispute.tariff_id,dispute.billing_period,
+         dispute.previous_reading,dispute.current_reading,dispute.meter_factor,dispute.consumption,dispute.allocation_type,dispute.allocation_percentage,
+         dispute.tariff_snapshot,dispute.fixed_charge,dispute.additional_charge,revised,version,dispute.bill_status==="disputed"?"due":dispute.bill_status,dispute.due_date,
+         dispute.paid_amount,Math.max(0,revised-Number(dispute.paid_amount)),dispute.payment_reference,dispute.payment_date,input.reviewedBy,dispute.bill_id]
+      );
+      await connection.execute(
+        "INSERT INTO electricity_billing_adjustments (id,organization_id,dispute_id,original_bill_id,revised_bill_id,original_amount,revised_amount,adjustment_amount,resolution_status,reason,created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        [randomUUID(),input.organizationId,input.disputeId,dispute.bill_id,revisedBillId,dispute.charge_amount,revised,adjustment,input.status,input.reason,input.reviewedBy]
+      );
+    }
+
+    await connection.execute(
+      `UPDATE electricity_disputes SET status=?,reviewed_by=?,reviewed_at=UTC_TIMESTAMP(3),resolution_reason=?,revised_amount=?,adjustment_amount=?,revised_bill_id=?,resolved_at=UTC_TIMESTAMP(3),updated_at=UTC_TIMESTAMP(3) WHERE id=?`,
+      [input.status,input.reviewedBy,input.reason,input.status==="rejected"?null:input.revisedAmount,adjustment,revisedBillId,input.disputeId]
+    );
+    await connection.execute("INSERT INTO electricity_dispute_history (id,dispute_id,actor_user_id,actor_role,action,details) VALUES (?, ?, ?, ?, 'resolved', ?)",[randomUUID(),input.disputeId,input.reviewedBy,input.actorRole,input.reason]);
+    await connection.execute("INSERT INTO electricity_notifications (id,organization_id,recipient_user_id,recipient_role,type,message,dispute_id,bill_id) VALUES (?, ?, ?, 'resident', 'dispute_resolved', ?, ?, ?)",[randomUUID(),input.organizationId,dispute.submitted_by,`Electricity dispute ${input.disputeId} resolved: ${input.status}.`,input.disputeId,dispute.bill_id]);
+    if(revisedBillId)await connection.execute("INSERT INTO electricity_notifications (id,organization_id,recipient_user_id,recipient_role,type,message,bill_id,dispute_id) VALUES (?, ?, ?, 'resident', 'revised_bill_available', ?, ?, ?)",[randomUUID(),input.organizationId,dispute.submitted_by,`A revised electricity bill is available for dispute ${input.disputeId}.`,revisedBillId,input.disputeId]);
+    return { revisedBillId,adjustmentAmount:adjustment };
+  });
+}
+
+async function createElectricityBillNotification(input) {
+  const [resident]=await pool.execute("SELECT user_id FROM residents WHERE id=?",[input.residentId]);
+  if(!resident[0]?.user_id)return;
+  await pool.execute(
+    "INSERT INTO electricity_notifications (id,organization_id,recipient_user_id,recipient_role,type,message,bill_id) VALUES (?, ?, ?, 'resident', 'bill_generated', ?, ?)",
+    [randomUUID(),input.organizationId,resident[0].user_id,input.message,input.billId]
+  );
+}
+
+async function listElectricityNotifications({ userId, organizationId }) {
+  const [rows]=await pool.execute("SELECT * FROM electricity_notifications WHERE recipient_user_id=? AND organization_id=? ORDER BY created_at DESC LIMIT 50",[userId,organizationId]);
+  return rows.map(r=>({id:r.id,type:r.type,message:r.message,billId:r.bill_id,disputeId:r.dispute_id,readAt:isoDateTime(r.read_at),createdAt:isoDateTime(r.created_at)}));
+}
+
+async function createElectricityBillCorrection(input) {
+  const [billRows] = await pool.execute("SELECT charge_amount FROM electricity_billing_snapshots WHERE id=? AND organization_id=? LIMIT 1", [input.originalBillId,input.organizationId]);
+  if (!billRows[0]) throw Object.assign(new Error("Original bill not found."), { statusCode:404 });
+  const id = randomUUID();
+  await pool.execute(
+    `INSERT INTO electricity_bill_corrections
+     (id,organization_id,original_bill_id,original_amount,corrected_amount,reason,requested_by,status,affected_meter_reading_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?)`,
+    [id,input.organizationId,input.originalBillId,billRows[0].charge_amount,input.correctedAmount,input.reason,input.requestedBy,input.affectedReadingId || null]
+  );
+  await pool.execute(
+    "INSERT INTO electricity_bill_audit (id,bill_id,correction_id,action,actor_user_id,actor_role,details) VALUES (?, ?, ?, 'bill_correction_requested', ?, ?, ?)",
+    [randomUUID(),input.originalBillId,id,input.requestedBy,input.actorRole,input.reason]
+  );
+  return id;
+}
+
+async function listElectricityBillCorrections({ organizationId, status, staffPropertyIds = [] }) {
+  const clauses = ["c.organization_id=?"];
+  const params = [organizationId];
+  if (status) { clauses.push("c.status=?"); params.push(status); }
+  if (staffPropertyIds.length) { clauses.push(`b.property_id IN ${sqlIn(staffPropertyIds)}`); params.push(...staffPropertyIds); }
+  const [rows] = await pool.execute(
+    `SELECT c.*,b.property_id,b.billing_period,b.resident_id,r.full_name AS resident_name,p.name AS property_name,u.full_name AS requested_by_name
+     FROM electricity_bill_corrections c JOIN electricity_billing_snapshots b ON b.id=c.original_bill_id
+     JOIN residents r ON r.id=b.resident_id JOIN properties p ON p.id=b.property_id JOIN users u ON u.id=c.requested_by
+     WHERE ${clauses.join(" AND ")} ORDER BY c.requested_at DESC`,
+    params
+  );
+  return rows.map(row => ({ id:row.id,originalBillId:row.original_bill_id,correctedBillId:row.corrected_bill_id,
+    originalAmount:Number(row.original_amount),correctedAmount:Number(row.corrected_amount),reason:row.reason,
+    requestedByName:row.requested_by_name,requestedAt:isoDateTime(row.requested_at),status:row.status,
+    reviewedAt:isoDateTime(row.reviewed_at),reviewReason:row.review_reason,propertyId:row.property_id,
+    propertyName:row.property_name,residentId:row.resident_id,residentName:row.resident_name,
+    billingPeriod:String(row.billing_period).slice(0,10),affectedReadingId:row.affected_meter_reading_id }));
+}
+
+async function approveElectricityBillCorrection(input) {
+  return transaction(async connection => {
+    const [rows] = await connection.execute(
+      `SELECT c.*,b.* FROM electricity_bill_corrections c JOIN electricity_billing_snapshots b ON b.id=c.original_bill_id
+       WHERE c.id=? AND c.organization_id=? AND c.status='pending' FOR UPDATE`,
+      [input.correctionId,input.organizationId]
+    );
+    const row = rows[0];
+    if (!row) throw Object.assign(new Error("Bill correction not found or already reviewed."), { statusCode:409 });
+    const newId = randomUUID();
+    const versionKey = `correction-${input.correctionId}`;
+    await connection.execute(
+      `INSERT INTO electricity_billing_snapshots
+       (id,organization_id,property_id,meter_id,stay_id,resident_id,tariff_id,billing_period,previous_reading,current_reading,meter_factor,consumption,allocation_type,allocation_percentage,tariff_snapshot,fixed_charge,additional_charge,charge_amount,bill_version_key,bill_status,due_date,outstanding_amount,created_by,source_correction_id,recalculation_of_bill_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [newId,row.organization_id,row.property_id,row.meter_id,row.stay_id,row.resident_id,row.tariff_id,row.billing_period,row.previous_reading,
+       row.current_reading,row.meter_factor,row.consumption,row.allocation_type,row.allocation_percentage,row.tariff_snapshot,row.fixed_charge,
+       row.additional_charge,row.corrected_amount,versionKey,row.bill_status,row.due_date,row.corrected_amount,input.reviewedBy,input.correctionId,row.original_bill_id]
+    );
+    await connection.execute(
+      "UPDATE electricity_bill_corrections SET status='approved', corrected_bill_id=?, reviewed_by=?, reviewed_at=UTC_TIMESTAMP(3), review_reason=? WHERE id=?",
+      [newId,input.reviewedBy,input.reviewReason,input.correctionId]
+    );
+    await connection.execute(
+      "INSERT INTO electricity_bill_audit (id,bill_id,correction_id,action,actor_user_id,actor_role,details) VALUES (?, ?, ?, 'bill_correction_approved', ?, ?, ?)",
+      [randomUUID(),row.original_bill_id,input.correctionId,input.reviewedBy,input.actorRole,input.reviewReason || "Bill correction approved"]
+    );
+    return { correctedBillId:newId };
+  });
+}
+
+async function rejectElectricityBillCorrection(input) {
+  await pool.execute(
+    "UPDATE electricity_bill_corrections SET status='rejected', reviewed_by=?, reviewed_at=UTC_TIMESTAMP(3), review_reason=? WHERE id=? AND organization_id=? AND status='pending'",
+    [input.reviewedBy,input.reviewReason,input.correctionId,input.organizationId]
+  );
+  await pool.execute(
+    "INSERT INTO electricity_bill_audit (id,bill_id,correction_id,action,actor_user_id,actor_role,details) VALUES (?, ?, ?, 'bill_correction_rejected', ?, ?, ?)",
+    [randomUUID(),null,input.correctionId,input.reviewedBy,input.actorRole,input.reviewReason]
+  );
+}
+
+async function listElectricityReadings(meterId) {
+  const [rows] = await pool.execute(
+    "SELECT * FROM electricity_meter_readings WHERE meter_id=? ORDER BY reading_date DESC, created_at DESC",
+    [meterId]
+  );
+  return rows.map(row => ({ id:row.id,meterId:row.meter_id,previousReading:Number(row.previous_reading),
+    currentReading:Number(row.current_reading),meterFactor:Number(row.meter_factor),consumption:Number(row.consumption),
+    readingDate:String(row.reading_date).slice(0,10),createdAt:isoDateTime(row.created_at),
+    submittedAt:isoDateTime(row.submitted_at),proofPath:row.proof_path,proofMime:row.proof_mime,
+    proofOriginalName:row.proof_original_name,verificationStatus:row.verification_status,
+    suspicious:Boolean(row.suspicious),abnormalReason:row.abnormal_reason,recordedBy:row.recorded_by }));
+}
+
+async function getElectricityReading(readingId, organizationId) {
+  const [rows] = await pool.execute(
+    `SELECT r.*,m.organization_id,m.property_id,m.room_id,p.name AS property_name,pr.room_label
+     FROM electricity_meter_readings r JOIN electricity_meters m ON m.id=r.meter_id
+     JOIN properties p ON p.id=m.property_id LEFT JOIN property_rooms pr ON pr.id=m.room_id
+     WHERE r.id=? AND m.organization_id=? LIMIT 1`,
+    [readingId,organizationId]
+  );
+  const row = rows[0];
+  if (!row) return null;
+  return { id:row.id,meterId:row.meter_id,organizationId:row.organization_id,propertyId:row.property_id,
+    propertyName:row.property_name,roomId:row.room_id,roomName:row.room_label,
+    previousReading:Number(row.previous_reading),currentReading:Number(row.current_reading),
+    meterFactor:Number(row.meter_factor),consumption:Number(row.consumption),readingDate:String(row.reading_date).slice(0,10),
+    recordedBy:row.recorded_by,submittedAt:isoDateTime(row.submitted_at),proofPath:row.proof_path,
+    proofMime:row.proof_mime,proofOriginalName:row.proof_original_name,
+    verificationStatus:row.verification_status,suspicious:Boolean(row.suspicious),abnormalReason:row.abnormal_reason };
+}
+
+async function verifyElectricityReading(input) {
+  await pool.execute(
+    "UPDATE electricity_meter_readings SET verification_status=?, abnormal_reason=?, verified_by=?, verified_at=UTC_TIMESTAMP(3) WHERE id=?",
+    [input.status,input.reason,input.verifiedBy,input.readingId]
+  );
+  await pool.execute(
+    "INSERT INTO electricity_reading_audit (id,reading_id,action,actor_user_id,actor_role,details) VALUES (?, ?, 'reading_verified', ?, ?, ?)",
+    [randomUUID(),input.readingId,input.verifiedBy,input.actorRole,input.reason || `Reading ${input.status}`]
+  );
+}
+
+async function listElectricityReadingHistory({ organizationId, propertyId, roomId, meterId, readingDate, status, staffPropertyIds = [] }) {
+  const clauses = ["m.organization_id=?"];
+  const params = [organizationId];
+  if (propertyId) { clauses.push("m.property_id=?"); params.push(propertyId); }
+  if (roomId) { clauses.push("m.room_id=?"); params.push(roomId); }
+  if (meterId) { clauses.push("r.meter_id=?"); params.push(meterId); }
+  if (readingDate) { clauses.push("r.reading_date=?"); params.push(readingDate); }
+  if (status) { clauses.push("r.verification_status=?"); params.push(status); }
+  if (staffPropertyIds.length) { clauses.push(`m.property_id IN ${sqlIn(staffPropertyIds)}`); params.push(...staffPropertyIds); }
+  const [rows] = await pool.execute(
+    `SELECT r.*,m.meter_name,m.serial_number,m.property_id,m.room_id,p.name AS property_name,pr.room_label,
+       u.full_name AS recorded_by_name
+     FROM electricity_meter_readings r JOIN electricity_meters m ON m.id=r.meter_id
+     JOIN properties p ON p.id=m.property_id LEFT JOIN property_rooms pr ON pr.id=m.room_id
+     JOIN users u ON u.id=r.recorded_by
+     WHERE ${clauses.join(" AND ")} ORDER BY r.reading_date DESC,r.created_at DESC`,
+    params
+  );
+  return rows.map(row => ({ id:row.id,meterId:row.meter_id,meterName:row.meter_name,serialNumber:row.serial_number,
+    propertyId:row.property_id,propertyName:row.property_name,roomId:row.room_id,roomName:row.room_label,
+    previousReading:Number(row.previous_reading),currentReading:Number(row.current_reading),meterFactor:Number(row.meter_factor),
+    consumption:Number(row.consumption),readingDate:String(row.reading_date).slice(0,10),
+    recordedBy:row.recorded_by,recordedByName:row.recorded_by_name,submittedAt:isoDateTime(row.submitted_at),
+    proofPath:row.proof_path,proofMime:row.proof_mime,proofOriginalName:row.proof_original_name,
+    verificationStatus:row.verification_status,suspicious:Boolean(row.suspicious),abnormalReason:row.abnormal_reason }));
+}
+
+async function createElectricityCorrection(input) {
+  return transaction(async connection => {
+    const [rows] = await connection.execute(
+      `SELECT r.*,m.organization_id,m.property_id FROM electricity_meter_readings r JOIN electricity_meters m ON m.id=r.meter_id
+       WHERE r.id=? AND m.organization_id=? FOR UPDATE`,
+      [input.originalReadingId,input.organizationId]
+    );
+    const original = rows[0];
+    if (!original) throw Object.assign(new Error("Original reading not found."), { statusCode:404 });
+    if (Number(input.correctedCurrentReading) < Number(original.previous_reading)) throw Object.assign(new Error("Corrected reading cannot be lower than the previous reading."), { statusCode:400 });
+    const id = randomUUID();
+    await connection.execute(
+      `INSERT INTO electricity_reading_corrections
+       (id,organization_id,meter_id,original_reading_id,original_current_reading,corrected_current_reading,correction_reason,requested_by,status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
+      [id,input.organizationId,original.meter_id,input.originalReadingId,original.current_reading,input.correctedCurrentReading,input.reason,input.requestedBy]
+    );
+    await connection.execute(
+      "INSERT INTO electricity_reading_audit (id,reading_id,correction_id,action,actor_user_id,actor_role,details) VALUES (?, ?, ?, 'correction_requested', ?, ?, ?)",
+      [randomUUID(),input.originalReadingId,id,input.requestedBy,input.actorRole,input.reason]
+    );
+    return id;
+  });
+}
+
+async function listElectricityCorrections({ organizationId, meterId, status, propertyId, roomId, readingDate, staffPropertyIds = [] }) {
+  const clauses = ["c.organization_id=?"];
+  const params = [organizationId];
+  if (meterId) { clauses.push("c.meter_id=?"); params.push(meterId); }
+  if (status) { clauses.push("c.status=?"); params.push(status); }
+  if (propertyId) { clauses.push("m.property_id=?"); params.push(propertyId); }
+  if (roomId) { clauses.push("m.room_id=?"); params.push(roomId); }
+  if (readingDate) { clauses.push("r.reading_date=?"); params.push(readingDate); }
+  if (staffPropertyIds.length) { clauses.push(`m.property_id IN ${sqlIn(staffPropertyIds)}`); params.push(...staffPropertyIds); }
+  const [rows] = await pool.execute(
+    `SELECT c.*,m.meter_name,m.property_id,p.name AS property_name,pr.room_label,
+       r.reading_date,r.previous_reading,r.current_reading AS original_recorded_current,
+       u.full_name AS requested_by_name
+     FROM electricity_reading_corrections c JOIN electricity_meters m ON m.id=c.meter_id
+     JOIN properties p ON p.id=m.property_id LEFT JOIN property_rooms pr ON pr.id=m.room_id
+     JOIN electricity_meter_readings r ON r.id=c.original_reading_id
+     JOIN users u ON u.id=c.requested_by
+     WHERE ${clauses.join(" AND ")} ORDER BY c.requested_at DESC`,
+    params
+  );
+  return rows.map(row => ({ id:row.id,meterId:row.meter_id,meterName:row.meter_name,propertyId:row.property_id,
+    propertyName:row.property_name,roomName:row.room_label,originalReadingId:row.original_reading_id,
+    readingDate:String(row.reading_date).slice(0,10),previousReading:Number(row.previous_reading),
+    originalCurrentReading:Number(row.original_current_reading),originalRecordedCurrent:Number(row.original_recorded_current),
+    correctedCurrentReading:Number(row.corrected_current_reading),reason:row.correction_reason,
+    requestedByName:row.requested_by_name,requestedAt:isoDateTime(row.requested_at),status:row.status,
+    reviewedAt:isoDateTime(row.reviewed_at),reviewReason:row.review_reason,
+    affectedBillIds:row.affected_bill_ids ? JSON.parse(row.affected_bill_ids) : [] }));
+}
+
+async function approveElectricityCorrection(input) {
+  return transaction(async connection => {
+    const [rows] = await connection.execute(
+      `SELECT c.*,r.previous_reading,r.meter_factor,r.reading_date,m.property_id
+       FROM electricity_reading_corrections c JOIN electricity_meter_readings r ON r.id=c.original_reading_id
+       JOIN electricity_meters m ON m.id=c.meter_id
+       WHERE c.id=? AND c.organization_id=? AND c.status='pending' FOR UPDATE`,
+      [input.correctionId,input.organizationId]
+    );
+    const correction = rows[0];
+    if (!correction) throw Object.assign(new Error("Correction request not found or already reviewed."), { statusCode:409 });
+    const affected = await connection.execute(
+      `SELECT * FROM electricity_billing_snapshots
+       WHERE meter_id=? AND billing_period<=? AND source_correction_id IS NULL
+       ORDER BY billing_period ASC`,
+      [correction.meter_id,correction.reading_date]
+    );
+    const affectedBills = affected[0].filter(bill => Number(bill.current_reading) >= Number(correction.original_current_reading));
+    const recalculatedIds = [];
+    const delta = Number(correction.corrected_current_reading) - Number(correction.original_current_reading);
+    for (const bill of affectedBills) {
+      const originalCurrent = Number(correction.original_current_reading);
+      const billPrevious = Number(bill.previous_reading);
+      const billCurrent = Number(bill.current_reading);
+      const correctedPrevious = billCurrent === originalCurrent
+        ? billPrevious
+        : billPrevious + delta;
+      const correctedConsumption = billCurrent === originalCurrent
+        ? (Number(correction.corrected_current_reading) - billPrevious) * Number(bill.meter_factor)
+        : (billCurrent - correctedPrevious) * Number(bill.meter_factor);
+      const tariff = JSON.parse(bill.tariff_snapshot);
+      let energyCharge = 0;
+      if (tariff.tariffType === "flat") energyCharge = correctedConsumption * Number(tariff.flatRate);
+      else {
+        let remaining = correctedConsumption, previous = 0;
+        for (const slab of tariff.slabs || []) {
+          const upper = slab.to === null ? Infinity : Number(slab.to);
+          const units = Math.max(0, Math.min(remaining, upper - previous));
+          energyCharge += units * Number(slab.rate);
+          remaining -= units;
+          previous = upper;
+          if (remaining <= 0) break;
+        }
+      }
+      const allocationPercentage = Number(bill.allocation_percentage || 100);
+      const fixedCharge = Number(tariff.fixedCharge || 0) * allocationPercentage / 100;
+      const additionalCharge = Number(tariff.additionalCharge || 0) * allocationPercentage / 100;
+      const chargeAmount = energyCharge * allocationPercentage / 100 + fixedCharge + additionalCharge;
+      const newId = randomUUID();
+      await connection.execute(
+        `INSERT INTO electricity_billing_snapshots
+         (id,organization_id,property_id,meter_id,stay_id,resident_id,tariff_id,billing_period,previous_reading,current_reading,meter_factor,consumption,allocation_type,allocation_percentage,tariff_snapshot,fixed_charge,additional_charge,charge_amount,source_correction_id,recalculation_of_bill_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [newId,bill.organization_id,bill.property_id,bill.meter_id,bill.stay_id,bill.resident_id,bill.tariff_id,bill.billing_period,
+         bill.previous_reading,billCurrent===originalCurrent?correction.corrected_current_reading:billCurrent,bill.meter_factor,correctedConsumption,bill.allocation_type,
+         bill.allocation_percentage,bill.tariff_snapshot,fixedCharge,additionalCharge,chargeAmount,input.correctionId,bill.id]
+      );
+      await connection.execute(
+        "INSERT INTO electricity_correction_bill_links (id,correction_id,original_bill_id,recalculated_bill_id) VALUES (?, ?, ?, ?)",
+        [randomUUID(),input.correctionId,bill.id,newId]
+      );
+      recalculatedIds.push(bill.id);
+    }
+    await connection.execute(
+      "UPDATE electricity_reading_corrections SET status='approved', reviewed_by=?, reviewed_at=UTC_TIMESTAMP(3), review_reason=?, affected_bill_ids=? WHERE id=?",
+      [input.reviewedBy,input.reviewReason || "",JSON.stringify(recalculatedIds),input.correctionId]
+    );
+    await connection.execute(
+      "INSERT INTO electricity_reading_audit (id,reading_id,correction_id,action,actor_user_id,actor_role,details) VALUES (?, ?, ?, 'correction_approved', ?, ?, ?)",
+      [randomUUID(),correction.original_reading_id,input.correctionId,input.reviewedBy,input.actorRole,input.reviewReason || "Correction approved"]
+    );
+    return { recalculatedBillCount:recalculatedIds.length };
+  });
+}
+
+async function rejectElectricityCorrection(input) {
+  await pool.execute(
+    "UPDATE electricity_reading_corrections SET status='rejected', reviewed_by=?, reviewed_at=UTC_TIMESTAMP(3), review_reason=? WHERE id=? AND organization_id=? AND status='pending'",
+    [input.reviewedBy,input.reviewReason,input.correctionId,input.organizationId]
+  );
+  const [rows] = await pool.execute("SELECT original_reading_id FROM electricity_reading_corrections WHERE id=?",[input.correctionId]);
+  if (rows[0]) await pool.execute(
+    "INSERT INTO electricity_reading_audit (id,reading_id,correction_id,action,actor_user_id,actor_role,details) VALUES (?, ?, ?, 'correction_rejected', ?, ?, ?)",
+    [randomUUID(),rows[0].original_reading_id,input.correctionId,input.reviewedBy,input.actorRole,input.reviewReason]
+  );
+}
+
+async function updateElectricityMeterStatus(input) {
+  await pool.execute(
+    "UPDATE electricity_meters SET status=?, retired_at=?, updated_at=UTC_TIMESTAMP(3) WHERE id=? AND organization_id=?",
+    [input.status,input.status==="retired"?input.effectiveDate:null,input.meterId,input.organizationId]
+  );
+  await pool.execute(
+    "INSERT INTO electricity_meter_audit (id,meter_id,action,actor_user_id,actor_role,details) VALUES (?, ?, 'status_updated', ?, ?, ?)",
+    [randomUUID(),input.meterId,input.actorUserId,input.actorRole,`Meter status changed to ${input.status} effective ${input.effectiveDate}`]
+  );
+}
+
+async function listElectricityAudit(meterId, organizationId) {
+  const [rows] = await pool.execute(
+    `SELECT a.* FROM electricity_meter_audit a JOIN electricity_meters m ON m.id=a.meter_id
+     WHERE a.meter_id=? AND m.organization_id=?
+     ORDER BY a.created_at DESC`,
+    [meterId,organizationId]
+  );
+  return rows.map(row => ({ id:row.id,action:row.action,actorRole:row.actor_role,details:row.details,createdAt:isoDateTime(row.created_at) }));
 }
 
 module.exports = {
@@ -2384,6 +3765,67 @@ module.exports = {
   setOwnerPropertyActive,
   deleteEmptyOwnerProperty,
   decideStayRequest,
+  listOwnerMealSkips,
+  saveOwnerMealSkipCutoffs,
+  listResidentMealSkips,
+  createResidentMealSkips,
+  listResidentProfiles,
+  getResidentProfile,
+  saveResidentProfile,
+  listResidentDocuments,
+  createResidentDocument,
+  getResidentDocument,
+  verifyResidentDocument,
+  listResidentDocumentNotifications,
+  createExpiryResidentNotifications,
+  deleteResidentDocument,
+  listResidentAudit,
+  listVisitors,
+  createVisitor,
+  decideVisitor,
+  verifyVisitorPass,
+  issueVisitorPass,
+  updateVisitorEntry,
+  listVisitorNotifications,
+  createOverdueVisitorNotifications,
+  listVisitorBlacklist,
+  addVisitorBlacklist,
+  getVisitorPolicy,
+  saveVisitorPolicy,
+  listVisitorAudit,
+  listElectricityMeters,
+  createElectricityMeter,
+  updateElectricityMeterStatus,
+  createElectricityReading,
+  replaceElectricityMeter,
+  createElectricityTariff,
+  listElectricityTariffs,
+  createElectricityAllocation,
+  listElectricityAllocations,
+  createElectricityBillingSnapshot,
+  listElectricityBills,
+  updateElectricityBill,
+  disputeElectricityBill,
+  createElectricityDispute,
+  listElectricityDisputes,
+  assignElectricityDispute,
+  respondElectricityDispute,
+  resolveElectricityDispute,
+  listElectricityNotifications,
+  createElectricityBillNotification,
+  createElectricityBillCorrection,
+  listElectricityBillCorrections,
+  approveElectricityBillCorrection,
+  rejectElectricityBillCorrection,
+  listElectricityReadings,
+  getElectricityReading,
+  verifyElectricityReading,
+  listElectricityReadingHistory,
+  createElectricityCorrection,
+  listElectricityCorrections,
+  approveElectricityCorrection,
+  rejectElectricityCorrection,
+  listElectricityAudit,
   checkConnection,
   closeDatabase
 };

@@ -41,7 +41,7 @@ const amenityOptions = [
   { name: "TV", icon: "tv", aliases: ["television"] },
   { name: "Elevator", icon: "arrow-up-down", aliases: ["lift"] }
 ];
-const residentServicePages = ["Food", "Laundry", "Visitors", "Emergency SOS"];
+const residentServicePages = ["Food", "Laundry", "Emergency SOS"];
 const pageDescriptions = {
   "Properties": ["Your properties", "Manage PG details, rates, visibility and available capacity."],
   "Residents": ["Residents", "Current and previous resident stays from your property records."],
@@ -56,18 +56,22 @@ const pageDescriptions = {
   "Find a PG": ["Find a place to feel at home", "Compare published PGs, meal options and prices."],
   "Staff workspace": ["Staff work queue", "See requests assigned to you and record work updates."],
   "Resident app": ["My Stay", "View your room, rent, notices and service requests in one place."],
+  "Profile & documents": ["Resident profile & documents", "Manage personal details, emergency contacts, guarantors and private documents."],
   "Room details": ["Room details", "Review your room, bed, included amenities and house rules."],
   "Rent & payments": ["Rent & payments", "Review your rent due, eligible payment options and transaction history."],
   "Maintenance": ["Maintenance", "Raise a service request and follow updates from your property team."],
   "Food": ["Food", "Check whether meals are included in your stay and ask your property team about meal options."],
   "Laundry": ["Laundry", "Check laundry availability and timings with your property team."],
-  "Visitors": ["Visitors", "Review visitor guidance and house rules for your property."],
+  "Visitors": ["Visitors", "Register, approve, verify and monitor property visitors."],
+  "Visitor management": ["Visitor management", "Register, approve, verify and monitor visitors."],
+  "Electricity": ["Electricity meters", "Configure room meters, tariffs, readings, sharing rules and billing."],
+  "Electricity bills": ["Electricity bills", "View electricity bills, payment status and disputed charges."],
   "Emergency SOS": ["Emergency SOS", "Important emergency guidance for your stay."]
 };
 const workspacePages = {
-  owner: ["Overview", "Properties", "Residents", "Bookings & leads", "Payments", "Operations", "Mess menu", "Rates & notices", "Growth centre", "Analytics", "Find a PG", "Staff workspace"],
-  resident: ["Find a PG", "Resident app", "Room details", "Rent & payments", "Maintenance", ...residentServicePages],
-  staff: ["Staff workspace"],
+  owner: ["Overview", "Properties", "Residents", "Profile & documents", "Visitors", "Electricity", "Bookings & leads", "Payments", "Operations", "Mess menu", "Rates & notices", "Growth centre", "Analytics", "Find a PG", "Staff workspace"],
+  resident: ["Find a PG", "Resident app", "Room details", "Rent & payments", "Electricity bills", "Maintenance", "Profile & documents", "Visitors", ...residentServicePages],
+  staff: ["Staff workspace", "Profile & documents", "Visitors", "Electricity"],
   admin: ["Platform admin"]
 };
 
@@ -1096,7 +1100,7 @@ function renderLeads(leads) {
       <td><span class="lead-person"><span class="lead-initials status-${escapeHtml(leadStatus)}">${escapeHtml(initials)}</span><span><strong>${escapeHtml(lead.name)}</strong><small>${escapeHtml(lead.phone)}</small></span></span></td>
       <td><span class="lead-property-label">${escapeHtml(lead.property)}</span></td><td><span class="source-pill source-${escapeHtml(leadSource)}">${escapeHtml(lead.source)}</span></td><td><span class="lead-stay-option">${escapeHtml(lead.rateId ? rateLabel({ id: lead.rateId }) : "—")}</span></td><td>${escapeHtml(validDateForDisplay(lead.moveIn))}</td>
       <td><span class="status-pill ${escapeHtml(leadStatus)}">${escapeHtml(lead.status)}</span></td>
-      <td><button class="lead-action status-action-${escapeHtml(leadStatus)}" data-lead-id="${escapeHtml(lead.id)}" data-next-status="${escapeHtml(nextStatus)}">${lead.status === "Booking" ? "View" : `Next step ${iconMarkup("arrow-right", 13)}`}</button></td>
+      <td><button type="button" class="lead-action status-action-${escapeHtml(leadStatus)}" data-lead-id="${escapeHtml(lead.id)}" data-next-status="${escapeHtml(nextStatus)}">${lead.status === "Booking" ? `${iconMarkup("eye", 14)} View` : `Next step ${iconMarkup("arrow-right", 13)}`}</button></td>
     </tr>`;
   }).join("") : `<tr><td colspan="7" class="empty-inline">No enquiries recorded yet.</td></tr>`;
 }
@@ -1379,6 +1383,8 @@ async function renderRatesAndNotices(moduleContent) {
           <label>City<input name="city" required maxlength="80"></label>
           <label>Total beds<input name="capacity" type="number" min="1" max="10000" required></label>
           <label>About this PG<textarea name="description" maxlength="1000" rows="3"></textarea></label>
+          <label>Property image<input name="image" type="file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"></label>
+          <div id="propertyImagePreview" class="property-image-preview"></div>
           <fieldset class="amenity-picker"><legend>Amenities</legend><p>Select amenities for this PG. Editing or removing a shared choice changes the list for all owners; other properties keep their selections. PG-only choices affect only this property. Save the profile to apply changes.</p><div class="amenity-options"></div></fieldset>
           <label>Other amenities <small>One per line, up to 60 characters each. Saved amenities are available to all owners.</small><textarea name="otherAmenities" rows="1" placeholder="Add amenities not listed above"></textarea></label>
           <button class="button button-secondary add-amenities" type="button">Add to amenities</button>
@@ -1432,6 +1438,10 @@ async function renderRatesAndNotices(moduleContent) {
     profileForm.elements.city.value = property.city;
     profileForm.elements.capacity.value = property.capacity;
     profileForm.elements.description.value = property.description;
+    const imagePreview = moduleContent.querySelector("#propertyImagePreview");
+    imagePreview.innerHTML = property.image?.startsWith("/uploads/")
+      ? `<img src="${escapeHtml(property.image)}" alt="${escapeHtml(property.name)} image"><small>Current property image</small>`
+      : `<span>${iconMarkup("building",24)}</span><small>${property.image ? "Current theme image" : "No property image uploaded"}</small>`;
     moduleContent.querySelector("#ratesPagePropertyName").textContent = property.name;
     const profileStatus = moduleContent.querySelector("#ratesPagePublishStatus");
     profileStatus.textContent = property.published ? "Published" : "Private draft";
@@ -1630,6 +1640,23 @@ async function renderRatesAndNotices(moduleContent) {
         houseRules: form.elements.houseRules.value.split(/\r?\n/).map(item => item.trim()).filter(Boolean),
         published: form.elements.published.checked
       };
+      const imageFile = form.elements.image?.files[0];
+      if (imageFile) {
+        if (imageFile.size > 5*1024*1024) {
+          showToast("Property image must be 5 MB or smaller.","error");
+          releaseSubmit();
+          return;
+        }
+        try {
+          payload.imageBase64 = await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(",")[1]);reader.onerror=reject;reader.readAsDataURL(imageFile);});
+        } catch(error) {
+          showToast("The property image could not be read.","error");
+          releaseSubmit();
+          return;
+        }
+        payload.imageMime = imageFile.type;
+        payload.imageName = imageFile.name;
+      }
       try {
         const saved = await api(`/api/properties/${encodeURIComponent(propertyId)}`, { method: "PATCH", body: JSON.stringify(payload) });
         Object.assign(state.properties.find(item => item.id === saved.id), saved);
@@ -1898,6 +1925,8 @@ async function renderResidentPortal(moduleContent, sectionPage = "Resident app")
 
 async function renderResidentServices(moduleContent, servicePage) {
   const stay = await api("/api/occupier/stay");
+  const mealSkipData = servicePage === "Food" && stay.hasActiveStay ? await api("/api/occupier/meal-skips") : null;
+  const today = new Date().toISOString().slice(0, 10);
   const amenities = stay.hasActiveStay ? stay.property.amenities : [];
   const rules = stay.hasActiveStay ? stay.property.houseRules : [];
   const foodIncluded = stay.hasActiveStay && (stay.plan.foodIncluded || amenities.some(item => /food|meal/i.test(item)));
@@ -1921,14 +1950,6 @@ async function renderResidentServices(moduleContent, servicePage) {
       description: laundryListed ? "Laundry is listed among your property amenities." : "Check with your property team for laundry options and timings."
     },
     {
-      title: "Visitors",
-      key: "visitors",
-      icon: "users",
-      statusTone: "info",
-      status: visitorRule ? "See house rules" : "Check property guidance",
-      description: visitorRule || "Ask your property team about visitor hours, access and sign-in requirements."
-    },
-    {
       title: "Emergency SOS",
       key: "emergency",
       icon: "shield",
@@ -1936,6 +1957,7 @@ async function renderResidentServices(moduleContent, servicePage) {
       status: "Emergency help not provided in-app",
       description: "Staywise does not dispatch emergency services. If you are in immediate danger, contact your local emergency services."
     }
+
   ];
   const service = services.find(item => item.title === servicePage);
   if (!service) throw new Error("This resident service is not available.");
@@ -1944,6 +1966,21 @@ async function renderResidentServices(moduleContent, servicePage) {
       ? `<section class="resident-mess-menus"><div class="resident-card-title"><span class="resident-icon tone-peach">${iconMarkup("calendar", 16)}</span><div><strong>Upcoming mess menu</strong><small>Recent menu changes are shared in Property notices.</small></div></div><div class="resident-mess-menu-list">${stay.messMenus.map(menu => `<article class="resident-mess-menu-day"><div><strong>${escapeHtml(new Date(`${menu.date}T00:00:00`).toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long" }))}</strong>${menu.occasion ? `<span class="mess-occasion-badge">${iconMarkup("sparkles", 12)} ${escapeHtml(menu.occasion)}</span>` : ""}</div><div class="resident-mess-meals">${[["Breakfast", menu.breakfast, "breakfast", "calendar"], ["Lunch", menu.lunch, "lunch", "utensils"], ["Evening snacks", menu.eveningSnacks, "snacks", "coffee"], ["Dinner", menu.dinner, "dinner", "sparkles"]].map(([label, items, meal, icon]) => `<article class="resident-mess-meal ${meal}"><span class="resident-mess-meal-icon">${iconMarkup(icon, 15)}</span><div><strong>${label}</strong><span>${items ? escapeHtml(items) : "Not planned"}</span></div></article>`).join("")}</div></article>`).join("")}</div></section>`
       : `<section class="resident-mess-menus"><div class="resident-card-title"><span class="resident-icon tone-peach">${iconMarkup("calendar", 16)}</span><div><strong>Mess menu</strong><small>No upcoming menus have been published yet.</small></div></div></section>`
     : "";
+  const mealSkipPanel = mealSkipData ? `<section class="resident-mess-menus resident-meal-skip-panel">
+    <div class="resident-card-title"><span class="resident-icon tone-peach">${iconMarkup("calendar", 16)}</span><div><strong>Skip a meal</strong><small>Let your property team know before the cutoff time.</small></div></div>
+    <form id="residentMealSkipForm" class="resident-meal-skip-form">
+      <label>Date<input type="date" name="date" min="${today}" value="${today}" required></label>
+      <fieldset><legend>Select meals to skip</legend><div class="resident-meal-skip-options">
+        ${[["breakfast", "Breakfast"], ["lunch", "Lunch"], ["eveningSnacks", "Evening snacks"], ["dinner", "Dinner"]].map(([key, label]) => {
+          const alreadyRequested = mealSkipData.requests.some(request => request.date === today && request.meal === key);
+          return `<label class="resident-meal-skip-option ${alreadyRequested ? "requested" : ""}"><input type="checkbox" name="meals" value="${key}" ${alreadyRequested ? "disabled" : ""}><span><strong>${label}</strong><small>Cutoff ${escapeHtml(mealSkipData.cutoffs[key])}</small></span></label>`;
+        }).join("")}
+      </div></fieldset>
+      <button type="submit" class="button button-primary">Submit meal skip request</button>
+    </form>
+    <p id="residentMealSkipConfirmation" class="meal-skip-confirmation" role="status" hidden></p>
+    ${mealSkipData.requests.length ? `<div class="resident-meal-skip-history"><strong>Your upcoming requests</strong>${mealSkipData.requests.map(request => `<span>${escapeHtml(validDateForDisplay(request.date))} · ${escapeHtml(({ breakfast: "Breakfast", lunch: "Lunch", eveningSnacks: "Evening snacks", dinner: "Dinner" })[request.meal])}</span>`).join("")}</div>` : ""}
+  </section>` : "";
   moduleContent.innerHTML = `
     <section class="resident-portal resident-section-page resident-services-page">
       <div class="resident-section-intro resident-service-intro service-${service.key}"><span class="resident-icon">${iconMarkup(service.icon, 17)}</span><div><p class="eyebrow">YOUR SERVICES</p><h2>${escapeHtml(service.title)}</h2><p>${escapeHtml(pageDescriptions[servicePage][1])}</p></div></div>
@@ -1955,8 +1992,49 @@ async function renderResidentServices(moduleContent, servicePage) {
           <span class="resident-service-status ${service.statusTone}">${escapeHtml(service.status)}</span>
         </article>
       </div>
-      ${residentMenus}
+      ${residentMenus}${mealSkipPanel}
     </section>`;
+  const mealSkipForm = moduleContent.querySelector("#residentMealSkipForm");
+  if (mealSkipForm) {
+    const syncMealSkipOptions = () => {
+      for (const input of mealSkipForm.querySelectorAll('[name="meals"]')) {
+        const requested = mealSkipData.requests.some(request => request.date === mealSkipForm.elements.date.value && request.meal === input.value);
+        input.disabled = requested;
+        input.closest("label").classList.toggle("requested", requested);
+        if (requested) input.checked = false;
+        input.closest("label").classList.toggle("selected", input.checked);
+      }
+    };
+    mealSkipForm.elements.date.addEventListener("change", syncMealSkipOptions);
+    mealSkipForm.querySelectorAll('[name="meals"]').forEach(input => input.addEventListener("change", syncMealSkipOptions));
+    mealSkipForm.addEventListener("submit", async event => {
+    event.preventDefault();
+    const button = mealSkipForm.querySelector('[type="submit"]');
+    const selectedMeals = [...mealSkipForm.querySelectorAll('[name="meals"]:checked')].map(input => input.value);
+    if (!selectedMeals.length) {
+      showToast("Select at least one meal to skip.", "error");
+      return;
+    }
+    button.disabled = true;
+    try {
+      const result = await api("/api/occupier/meal-skips", {
+        method: "POST",
+        body: JSON.stringify({ date: mealSkipForm.elements.date.value, meals: selectedMeals })
+      });
+      mealSkipData.requests.push(...result.requests);
+      const confirmation = moduleContent.querySelector("#residentMealSkipConfirmation");
+      confirmation.hidden = false;
+      confirmation.textContent = `Request submitted for ${result.requests.map(request => ({ breakfast: "Breakfast", lunch: "Lunch", eveningSnacks: "Evening snacks", dinner: "Dinner" })[request.meal]).join(", ")}. Your property team can see it in Mess Menu.`;
+      moduleContent.querySelector(".resident-meal-skip-history")?.insertAdjacentHTML("beforeend", result.requests.map(request => `<span>${escapeHtml(validDateForDisplay(request.date))} · ${escapeHtml(({ breakfast: "Breakfast", lunch: "Lunch", eveningSnacks: "Evening snacks", dinner: "Dinner" })[request.meal])}</span>`).join(""));
+      syncMealSkipOptions();
+      showToast("Meal skip request submitted.", "success");
+    } catch (error) {
+      showToast(error.message, "error");
+    } finally {
+      button.disabled = false;
+    }
+    });
+  }
 }
 
 function renderResidentPaymentHistory(payments) {
@@ -2095,8 +2173,8 @@ function renderPublicPropertyCards(properties) {
     const lowest = rates.length ? Math.min(...rates.map(rate => rate.price)) : null;
     const ratePeriod = rates.find(rate => rate.price === lowest)?.period;
     return `<article class="public-property-card">
-      <div class="public-property-cover ${escapeHtml(property.image)}">
-        <span class="cover-house">${iconMarkup("building", 46)}</span>
+      <div class="public-property-cover ${property.image?.startsWith("/uploads/")?"property-upload-cover":escapeHtml(property.image)}" ${property.image?.startsWith("/uploads/")?`style="background-image:url('${escapeHtml(property.image)}')"`:''}>
+        ${property.image?.startsWith("/uploads/") ? "" : `<span class="cover-house">${iconMarkup("building", 46)}</span>`}
         <span class="public-cover-kicker">${iconMarkup("sparkles", 13)} A PLACE TO CALL HOME</span>
         <span class="availability-badge">${iconMarkup("door", 13)} ${property.availableBeds} beds available</span>
       </div>
@@ -2146,7 +2224,7 @@ async function renderPublicProperty(moduleContent, property, onBack, onSignIn) {
   moduleContent.innerHTML = `
     <section class="public-detail">
       <button class="back-link" id="backToListings">${iconMarkup("arrow-left", 15)} All PGs</button>
-      <div class="public-detail-header"><div class="public-property-cover detail-cover ${escapeHtml(property.image)}"><span class="cover-house">${iconMarkup("building", 46)}</span><span class="availability-badge">${property.availableBeds} beds available</span></div><div class="detail-title"><p class="eyebrow">${escapeHtml(property.city)} · VERIFIED LISTING</p><h2>${escapeHtml(property.name)}</h2><p>${iconMarkup("building", 13)} ${escapeHtml(property.location)}</p><p>${escapeHtml(property.description)}</p><div class="amenity-list">${renderAmenityList(property.amenities)}</div></div></div>
+      <div class="public-detail-header"><div class="public-property-cover detail-cover ${property.image?.startsWith("/uploads/")?"property-upload-cover":escapeHtml(property.image)}" ${property.image?.startsWith("/uploads/")?`style="background-image:url('${escapeHtml(property.image)}')"`:''}>${property.image?.startsWith("/uploads/") ? "" : `<span class="cover-house">${iconMarkup("building", 46)}</span>`}<span class="availability-badge">${property.availableBeds} beds available</span></div><div class="detail-title"><p class="eyebrow">${escapeHtml(property.city)} · VERIFIED LISTING</p><h2>${escapeHtml(property.name)}</h2><p>${iconMarkup("building", 13)} ${escapeHtml(property.location)}</p><p>${escapeHtml(property.description)}</p><div class="amenity-list">${renderAmenityList(property.amenities)}</div></div></div>
       <div class="public-detail-grid">
         <section class="setup-panel"><div class="setup-panel-heading"><div><h2>Choose your stay</h2><p>Prices are per person. Food inclusion and deposits are shown clearly.</p></div></div><form id="stayRequestForm" class="stay-request-form">
           <label>Room sharing<select name="sharingType" id="publicSharingType">${(property.sharingTypes || [...new Set(property.rates.map(rate => rate.sharingType))]).map(sharingType => `<option value="${sharingType}" ${sharingType === defaultSharingType ? "selected" : ""}>${sharingType} Sharing</option>`).join("")}</select></label>
@@ -2943,12 +3021,11 @@ async function renderPropertiesPage(moduleContent) {
           <div class="property-detail-actions" aria-label="Property actions">
             ${selectedProperty.archived ? "" : `
               <button class="property-icon-action" type="button" data-property-settings="${escapeHtml(selectedProperty.id)}" aria-label="Edit ${escapeHtml(selectedProperty.name)}" title="Edit property">${iconMarkup("edit", 18)}</button>
-              <button class="property-icon-action ${selectedProperty.active ? "deactivate-action" : "activate-action"}" type="button" data-property-toggle="${escapeHtml(selectedProperty.id)}" data-next-active="${!selectedProperty.active}" aria-label="${selectedProperty.active ? "Deactivate" : "Activate"} ${escapeHtml(selectedProperty.name)}" title="${selectedProperty.active ? "Deactivate property" : "Activate property"}" ${selectedProperty.active && selectedProperty.occupied ? "disabled title=\"End or transfer active stays first\"" : ""}>${iconMarkup(selectedProperty.active ? "eye-off" : "check", 18)}</button>
               <button class="property-icon-action delete-action" type="button" data-property-delete="${escapeHtml(selectedProperty.id)}" aria-label="Delete ${escapeHtml(selectedProperty.name)}" title="Delete property">${iconMarkup("trash", 18)}</button>
             `}
           </div>
         </header>
-        <div class="property-detail-status-row"><span class="status-pill ${selectedProperty.archived ? "inactive" : selectedProperty.active ? (selectedProperty.published ? "published" : "draft") : "inactive"}">${statusLabel}</span><span>${activeRates} active ${activeRates === 1 ? "rate" : "rates"}</span></div>
+        <div class="property-detail-status-row"><span class="status-pill ${selectedProperty.archived ? "inactive" : selectedProperty.active ? (selectedProperty.published ? "published" : "draft") : "inactive"}">${statusLabel}</span>${selectedProperty.archived ? "" : `<label class="property-active-select">Property status<select data-property-active="${escapeHtml(selectedProperty.id)}"><option value="true" ${selectedProperty.active?"selected":""}>Active</option><option value="false" ${!selectedProperty.active?"selected":""} ${selectedProperty.active&&selectedProperty.occupied?"disabled":""}>Inactive</option></select></label>`}<span>${activeRates} active ${activeRates === 1 ? "rate" : "rates"}</span></div>
         <p class="property-detail-description">${escapeHtml(selectedProperty.description || "No description has been added for this property yet.")}</p>
         <div class="property-detail-metrics">
           <article><span>${iconMarkup("bed", 18)}</span><strong>${selectedProperty.occupied} / ${selectedProperty.capacity}</strong><small>Beds occupied</small></article>
@@ -3082,6 +3159,21 @@ async function renderPropertiesPage(moduleContent) {
       showToast(error.message, "error");
       button.disabled = false;
     }
+  }));
+  moduleContent.querySelectorAll("[data-property-active]").forEach(select => select.addEventListener("change", async event => {
+    const property = properties.find(item => item.id === event.currentTarget.dataset.propertyActive);
+    if (!property) return;
+    const active = event.currentTarget.value === "true";
+    if (!active && property.occupied) {
+      showToast("End or transfer active stays before deactivating this property.","error");
+      event.currentTarget.value = "true";
+      return;
+    }
+    try {
+      await api(`/api/properties/${encodeURIComponent(property.id)}`,{method:"PATCH",body:JSON.stringify({active})});
+      showToast(active?"Property activated.":"Property deactivated.");
+      await renderPropertiesPage(moduleContent);
+    } catch(error) { showToast(error.message,"error"); event.currentTarget.value=property.active?"true":"false"; }
   }));
   moduleContent.querySelectorAll("[data-property-delete]").forEach(button => button.addEventListener("click", async () => {
     const property = properties.find(item => item.id === button.dataset.propertyDelete);
@@ -3721,7 +3813,7 @@ async function renderMessMenu(moduleContent) {
   const today = new Date().toISOString().slice(0, 10);
   moduleContent.innerHTML = `
     <section class="mess-menu-page">
-      <header class="mess-menu-hero"><span class="mess-menu-hero-icon">${iconMarkup("sparkles", 21)}</span><div><p class="eyebrow">RESIDENT DINING</p><h2>Mess menu</h2><p>Plan meals ahead, add festival specials and keep residents informed.</p></div><span class="mess-menu-notify-note">${iconMarkup("bell", 14)} Resident notice on every update</span></header>
+      <header class="mess-menu-hero"><span class="mess-menu-hero-icon">${iconMarkup("utensils", 22)}</span><div><p class="eyebrow">RESIDENT DINING</p><h2>Mess menu</h2><p>Plan daily meals, schedule a full week, and keep residents up to date.</p></div><span class="mess-menu-notify-note">${iconMarkup("bell", 14)} Residents are notified when menus change</span></header>
       <section class="setup-toolbar mess-menu-toolbar" aria-label="Mess menu controls">
         <label>Property<select id="messMenuProperty">${properties.map(property => `<option value="${escapeHtml(property.id)}" ${property.id === selectedPropertyId ? "selected" : ""}>${escapeHtml(property.name)}</option>`).join("")}</select></label>
         <label>Choose date<input id="messMenuDate" type="date" value="${today}"></label>
@@ -3729,21 +3821,41 @@ async function renderMessMenu(moduleContent) {
       </section>
       <div class="mess-menu-layout">
         <section class="setup-panel mess-menu-editor">
-          <div class="setup-panel-heading"><div><h3 id="messMenuFormHeading">Plan the day's menu</h3><p>Enter dishes or meal notes. Use a new line for each item.</p></div><span class="setup-icon">${iconMarkup("clipboard", 16)}</span></div>
+          <div class="setup-panel-heading"><div><p class="mess-panel-eyebrow">MENU PLANNER</p><h3 id="messMenuFormHeading">Plan the day's menu</h3><p>Add dishes for each meal, then choose when to apply the menu.</p></div><span class="setup-icon">${iconMarkup("clipboard", 16)}</span></div>
           <form id="messMenuForm" class="mess-menu-form">
             <label>Menu date<input name="menuDate" type="date" value="${today}" required></label>
             <label>Special occasion <span class="optional-label">Optional</span><input name="occasion" maxlength="120" placeholder="e.g. Diwali, birthday, house celebration"></label>
-            <label class="mess-meal-field"><span class="mess-meal-icon breakfast">${iconMarkup("calendar", 15)}</span>Breakfast<textarea name="breakfast" maxlength="500" rows="2" placeholder="e.g. Poha, fruit, tea"></textarea></label>
-            <label class="mess-meal-field"><span class="mess-meal-icon lunch">${iconMarkup("utensils", 15)}</span>Lunch<textarea name="lunch" maxlength="500" rows="2" placeholder="e.g. Dal, rice, seasonal sabzi, roti"></textarea></label>
-            <label class="mess-meal-field"><span class="mess-meal-icon snacks">${iconMarkup("coffee", 15)}</span>Evening snacks<textarea name="eveningSnacks" maxlength="500" rows="2" placeholder="e.g. Veg sandwich and chai"></textarea></label>
-            <label class="mess-meal-field"><span class="mess-meal-icon dinner">${iconMarkup("sparkles", 15)}</span>Dinner<textarea name="dinner" maxlength="500" rows="2" placeholder="e.g. Paneer curry, jeera rice, salad"></textarea></label>
+            <label class="mess-meal-field meal-breakfast"><span class="mess-meal-icon breakfast">${iconMarkup("calendar", 15)}</span>Breakfast<textarea name="breakfast" maxlength="500" rows="2" placeholder="e.g. Poha, fruit, tea"></textarea></label>
+            <label class="mess-meal-field meal-lunch"><span class="mess-meal-icon lunch">${iconMarkup("utensils", 15)}</span>Lunch<textarea name="lunch" maxlength="500" rows="2" placeholder="e.g. Dal, rice, seasonal sabzi, roti"></textarea></label>
+            <label class="mess-meal-field meal-snacks"><span class="mess-meal-icon snacks">${iconMarkup("coffee", 15)}</span>Evening snacks<textarea name="eveningSnacks" maxlength="500" rows="2" placeholder="e.g. Veg sandwich and chai"></textarea></label>
+            <label class="mess-meal-field meal-dinner"><span class="mess-meal-icon dinner">${iconMarkup("sparkles", 15)}</span>Dinner<textarea name="dinner" maxlength="500" rows="2" placeholder="e.g. Paneer curry, jeera rice, salad"></textarea></label>
             <label class="mess-repeat-field">Apply menu to<select name="repeat"><option value="date">This date only</option><option value="week">Every day this week</option><option value="month">Every day this month</option></select></label>
             <button type="submit" class="button button-primary" id="saveMessMenu">${iconMarkup("check", 15)} Save menu &amp; notify residents</button>
           </form>
         </section>
         <section class="setup-panel mess-menu-schedule">
-          <div class="setup-panel-heading"><div><h3 id="messMenuScheduleHeading">Menu for today</h3><p id="messMenuScheduleSubheading">Your meals at a glance.</p></div><span class="setup-icon">${iconMarkup("calendar", 16)}</span></div>
+          <div class="setup-panel-heading"><div><p class="mess-panel-eyebrow">PUBLISHED MENUS</p><h3 id="messMenuScheduleHeading">Menu for today</h3><p id="messMenuScheduleSubheading">Your meals at a glance.</p></div><span class="setup-icon">${iconMarkup("calendar", 16)}</span></div>
           <div id="messMenuSchedule"></div>
+        </section>
+      </div>
+      <div class="meal-skip-admin-grid">
+        <section class="setup-panel meal-skip-owner-panel">
+          <div class="setup-panel-heading"><div><p class="mess-panel-eyebrow">RESIDENT OPTIONS</p><h3>Meal skip cut-offs</h3><p>Set the latest time residents can request each meal skip.</p></div><span class="setup-icon">${iconMarkup("clock", 16)}</span></div>
+          <form id="mealSkipCutoffForm" class="meal-skip-cutoff-form">
+            <label>Breakfast<input type="time" name="breakfast" required></label>
+            <label>Lunch<input type="time" name="lunch" required></label>
+            <label>Evening snacks<input type="time" name="eveningSnacks" required></label>
+            <label>Dinner<input type="time" name="dinner" required></label>
+            <button type="submit" class="button button-primary">Save cut-offs</button>
+          </form>
+        </section>
+        <section class="setup-panel meal-skip-requests-panel">
+          <div class="setup-panel-heading"><div><p class="mess-panel-eyebrow">RESIDENT INBOX</p><h3>Meal skip requests</h3><p>Requests are grouped by date and meal.</p></div><span class="meal-skip-request-count" id="mealSkipRequestCount">0</span></div>
+          <div class="meal-skip-request-filters">
+            <label>Date<input id="mealSkipDateFilter" type="date"></label>
+            <label>Meal<select id="mealSkipMealFilter"><option value="">All meals</option><option value="breakfast">Breakfast</option><option value="lunch">Lunch</option><option value="eveningSnacks">Evening snacks</option><option value="dinner">Dinner</option></select></label>
+          </div>
+          <div class="lead-table-wrap responsive-table" role="region" aria-label="Resident meal-skip requests" tabindex="0"><table class="lead-table meal-skip-table"><thead><tr><th>DATE</th><th>MEAL</th><th>RESIDENT</th><th>ROOM</th><th>SUBMITTED</th></tr></thead><tbody id="mealSkipRequestRows"></tbody></table></div>
         </section>
       </div>
     </section>`;
@@ -3752,6 +3864,9 @@ async function renderMessMenu(moduleContent) {
   const dateInput = moduleContent.querySelector("#messMenuDate");
   const form = moduleContent.querySelector("#messMenuForm");
   const formDate = form.elements.menuDate;
+  const skipCutoffForm = moduleContent.querySelector("#mealSkipCutoffForm");
+  const mealLabels = { breakfast: "Breakfast", lunch: "Lunch", eveningSnacks: "Evening snacks", dinner: "Dinner" };
+  let mealSkipData = { cutoffs: {}, requests: [] };
   let view = "daily";
   let menus = [];
   const dateKey = date => `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}-${String(date.getUTCDate()).padStart(2, "0")}`;
@@ -3776,7 +3891,7 @@ async function renderMessMenu(moduleContent) {
     if (!menu) return `<div class="mess-menu-empty-day"><span>${iconMarkup("calendar", 16)}</span><p>No menu planned yet.</p><button type="button" data-edit-menu-date="${date}">Add menu</button></div>`;
     return `<article class="mess-day-card${compact ? " compact" : ""}">
       <div class="mess-day-card-head"><strong>${escapeHtml(prettyDate(date))}</strong>${menu.occasion ? `<span class="mess-occasion-badge">${iconMarkup("sparkles", 12)} ${escapeHtml(menu.occasion)}</span>` : ""}<button type="button" class="mess-edit-button" data-edit-menu-date="${date}" aria-label="Edit menu for ${escapeHtml(prettyDate(date))}" title="Edit menu">${iconMarkup("edit", 14)}</button></div>
-      <div class="mess-meal-list">${meals.map(([label, field, icon]) => `<div class="mess-menu-meal"><span class="mess-meal-icon ${field}">${iconMarkup(icon, 14)}</span><span><strong>${label}</strong><small>${menu[field] ? escapeHtml(menu[field]) : "Not planned"}</small></span></div>`).join("")}</div>
+      <div class="mess-meal-list">${meals.map(([label, field, icon]) => `<div class="mess-menu-meal ${field === "eveningSnacks" ? "meal-snacks" : `meal-${field}`}"><span class="mess-meal-icon ${field}">${iconMarkup(icon, 14)}</span><span><strong>${label}</strong><small>${menu[field] ? escapeHtml(menu[field]) : "Not planned"}</small></span></div>`).join("")}</div>
     </article>`;
   };
   const drawSchedule = () => {
@@ -3803,10 +3918,46 @@ async function renderMessMenu(moduleContent) {
     schedule.innerHTML = `<div class="mess-week-grid">${weekDates.map(date => `<div class="mess-week-day${date === selectedDate ? " selected" : ""}"><div class="mess-week-day-title">${escapeHtml(new Date(`${date}T00:00:00`).toLocaleDateString("en-IN", { weekday: "short", day: "numeric" }))}</div>${menuCard(date, true)}</div>`).join("")}</div>`;
   };
   const loadMenus = async () => {
-    menus = await api(`/api/properties/${encodeURIComponent(propertySelect.value)}/mess-menus`);
+    const propertyPath = `/api/properties/${encodeURIComponent(propertySelect.value)}`;
+    [menus, mealSkipData] = await Promise.all([
+      api(`${propertyPath}/mess-menus`),
+      api(`${propertyPath}/meal-skips`)
+    ]);
+    for (const meal of Object.keys(mealLabels)) skipCutoffForm.elements[meal].value = mealSkipData.cutoffs[meal];
+    drawMealSkipRequests();
     populateForm(dateInput.value || today);
     drawSchedule();
   };
+  const drawMealSkipRequests = () => {
+    const date = moduleContent.querySelector("#mealSkipDateFilter").value;
+    const meal = moduleContent.querySelector("#mealSkipMealFilter").value;
+    const rows = mealSkipData.requests.filter(request => (!date || request.date === date) && (!meal || request.meal === meal));
+    moduleContent.querySelector("#mealSkipRequestCount").textContent = String(rows.length);
+    moduleContent.querySelector("#mealSkipRequestRows").innerHTML = rows.length
+      ? rows.map(request => `<tr><td>${escapeHtml(validDateForDisplay(request.date))}</td><td><span class="meal-skip-pill ${escapeHtml(request.meal)}">${escapeHtml(mealLabels[request.meal])}</span></td><td>${escapeHtml(request.resident)}</td><td>${escapeHtml(request.room)}${request.bed ? `<small>Bed ${escapeHtml(request.bed)}</small>` : ""}</td><td>${escapeHtml(validDateForDisplay(request.requestedAt))}</td></tr>`).join("")
+      : `<tr><td colspan="5"><div class="empty-state">No meal-skip requests match these filters.</div></td></tr>`;
+  };
+  moduleContent.querySelector("#mealSkipDateFilter").addEventListener("change", drawMealSkipRequests);
+  moduleContent.querySelector("#mealSkipMealFilter").addEventListener("change", drawMealSkipRequests);
+  skipCutoffForm.addEventListener("submit", async event => {
+    event.preventDefault();
+    const button = skipCutoffForm.querySelector('[type="submit"]');
+    button.disabled = true;
+    try {
+      const cutoffs = Object.fromEntries(new FormData(skipCutoffForm).entries());
+      await api(`/api/properties/${encodeURIComponent(propertySelect.value)}/meal-skips`, {
+        method: "PUT",
+        body: JSON.stringify({ cutoffs })
+      });
+      mealSkipData = await api(`/api/properties/${encodeURIComponent(propertySelect.value)}/meal-skips`);
+      showToast("Meal opt-out cutoff times saved.", "success");
+      drawMealSkipRequests();
+    } catch (error) {
+      showToast(error.message, "error");
+    } finally {
+      button.disabled = false;
+    }
+  });
   propertySelect.addEventListener("change", () => {
     state.selectedPropertyId = propertySelect.value;
     loadMenus().catch(error => showToast(error.message, "error"));
@@ -3887,11 +4038,510 @@ async function renderMessMenu(moduleContent) {
 }
 
 async function renderModule(page) {
+  const actionParams = new URLSearchParams(window.location.hash.slice(1));
+  const action = actionParams.get("electricity-action");
+  if (action && page === "Electricity bills") return renderResidentElectricityAction(document.getElementById("moduleContent"), action, actionParams);
+  if (action && page === "Electricity") return renderElectricityAction(document.getElementById("moduleContent"), action, actionParams);
+  if (page === "Electricity bills") return renderResidentElectricityBills(document.getElementById("moduleContent"));
+  if (page === "Electricity") return renderElectricityDashboard(document.getElementById("moduleContent"));
+  if (page === "Profile & documents") return renderResidentProfileDashboard(document.getElementById("moduleContent"));
+  if (page === "Visitors") return renderVisitorDashboard(document.getElementById("moduleContent"));
   if (page === "Mess menu") return renderMessMenu(document.getElementById("moduleContent"));
   if (page === "Rates & notices") return renderRatesAndNotices(document.getElementById("moduleContent"));
   if (page === "Find a PG") return renderFindPG(document.getElementById("moduleContent"));
   if (["Resident app", "Room details", "Rent & payments", "Maintenance"].includes(page)) {
     return renderResidentPortal(document.getElementById("moduleContent"), page);
+  }
+
+  function openElectricityAction(action, id, status = "") {
+    const params = new URLSearchParams({ "electricity-action": action, id: id || "" });
+    if (status) params.set("status", status);
+    window.location.hash = params.toString();
+    renderModule(state.page);
+  }
+
+  function closeElectricityAction() {
+    window.history.replaceState({ page: state.page }, "", window.location.pathname + window.location.search);
+    renderModule(state.page);
+  }
+
+  function electricityActionShell(title, subtitle, content) {
+    return `<section class="electricity-action-page"><div class="electricity-action-heading"><button class="button button-secondary" type="button" data-electricity-back>${iconMarkup("arrow-left",15)} Back to electricity</button><div><p class="eyebrow">ELECTRICITY ACTION</p><h2>${escapeHtml(title)}</h2><p>${escapeHtml(subtitle)}</p></div></div><div class="electricity-action-workspace">${content}</div></section>`;
+  }
+
+  async function renderResidentElectricityAction(moduleContent, action, params) {
+    const id = params.get("id") || "";
+    moduleContent.innerHTML = `<section class="electricity-action-page"><div class="loading-state">Loading electricity action…</div></section>`;
+    try {
+      if (action !== "dispute") throw new Error("This electricity action is not available.");
+      const bills = await api("/api/electricity/bills");
+      const bill = bills.find(item => item.id === id);
+      if (!bill) throw new Error("The selected electricity bill could not be found.");
+      moduleContent.innerHTML = electricityActionShell("Raise electricity dispute", `${bill.propertyName} · ${validDateForDisplay(bill.billingPeriod)} · ₹${bill.chargeAmount}`, `<section class="electricity-action-card"><form id="residentDisputeSubmit"><label>Category<select name="category" required><option value="incorrect_meter_reading">Incorrect meter reading</option><option value="incorrect_tariff">Incorrect tariff</option><option value="wrong_consumption_calculation">Wrong consumption calculation</option><option value="incorrect_sharing">Incorrect sharing</option><option value="additional_charges">Additional charges</option></select></label><label>Detailed description<textarea name="description" maxlength="3000" required placeholder="Describe what appears incorrect and what you expected."></textarea></label><label>Supporting evidence (PDF/JPEG/PNG, up to 5 files)<input name="evidence" type="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" multiple></label><button class="button button-primary" type="submit">Submit dispute</button></form></section>`);
+      moduleContent.querySelector("[data-electricity-back]").addEventListener("click", closeElectricityAction);
+      moduleContent.querySelector("#residentDisputeSubmit").addEventListener("submit", async event => {
+        event.preventDefault();
+        const form = event.currentTarget, body = { billId:id, category:form.elements.category.value, description:form.elements.description.value, evidence:[] };
+        try {
+          for (const file of Array.from(form.elements.evidence.files).slice(0,5)) {
+            if (file.size > 5*1024*1024) throw new Error("Evidence files must be 5 MB or smaller.");
+            body.evidence.push({ name:file.name, mime:file.type, base64:await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(",")[1]);reader.onerror=reject;reader.readAsDataURL(file);}) });
+          }
+          await api("/api/electricity/disputes",{method:"POST",body:JSON.stringify(body)});
+          showToast("Dispute submitted.");
+          closeElectricityAction();
+        } catch(error) { showToast(error.message,"error"); }
+      });
+    } catch(error) {
+      moduleContent.innerHTML = electricityActionShell("Electricity action unavailable", "The selected action could not be opened.", `<div class="error-state"><p>${escapeHtml(error.message)}</p><button class="button button-secondary" type="button" data-electricity-back>Back to electricity</button></div>`);
+      moduleContent.querySelector("[data-electricity-back]").addEventListener("click", closeElectricityAction);
+    }
+  }
+
+  async function renderElectricityAction(moduleContent, action, params) {
+    const id = params.get("id") || "", status = params.get("status") || "";
+    moduleContent.innerHTML = `<section class="electricity-action-page"><div class="loading-state">Loading electricity action…</div></section>`;
+    const shell = (title, subtitle, content) => {
+      moduleContent.innerHTML = electricityActionShell(title, subtitle, content);
+      moduleContent.querySelector("[data-electricity-back]").addEventListener("click", closeElectricityAction);
+    };
+    const submit = (formId, endpoint, method, bodyBuilder, successText) => {
+      moduleContent.querySelector(`#${formId}`).addEventListener("submit", async event => {
+        event.preventDefault();
+        try {
+          const body = bodyBuilder(event.currentTarget);
+          await api(endpoint,{method,body:JSON.stringify(body)});
+          showToast(successText);
+          closeElectricityAction();
+        } catch(error) { showToast(error.message,"error"); }
+      });
+    };
+    try {
+      if (action === "add-reading") {
+        const meters = await api("/api/electricity/meters"), meter = meters.find(item => item.id === id);
+        if (!meter) throw new Error("Meter not found.");
+        shell("Add meter reading", `${meter.meterName} · ${meter.propertyName} · previous ${meter.currentReading}`, `<section class="electricity-action-card"><div class="reading-reference"><span>Previous reading</span><strong>${meter.currentReading}</strong><small>Factor ${meter.meterFactor}</small></div><form id="electricityReadingForm"><label>Reading date<input name="readingDate" type="date" max="${new Date().toISOString().slice(0,10)}" required></label><label>Current reading<input name="currentReading" type="number" min="0" step=".001" required></label><label>Meter factor<input name="meterFactor" type="number" min=".0001" step=".0001" value="${meter.meterFactor}" required></label><label>Reading photograph / proof<input name="proof" type="file" accept=".pdf,.jpg,.jpeg,.png,image/jpeg,image/png,application/pdf"></label><label class="reading-verification-toggle"><input name="verificationConfirmed" type="checkbox"> I verified this reading and confirmed any suspicious or lower value.</label><button class="button button-primary" type="submit">Save reading</button></form></section>`);
+        moduleContent.querySelector("#electricityReadingForm").addEventListener("submit", async event => {
+          event.preventDefault(); const form=event.currentTarget,file=form.elements.proof.files[0],body=Object.fromEntries(new FormData(form).entries()); body.verificationConfirmed=form.elements.verificationConfirmed.checked;
+          try {
+            if(file){if(file.size>5*1024*1024)throw new Error("Reading proof must be 5 MB or smaller.");body.proofBase64=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(",")[1]);reader.onerror=reject;reader.readAsDataURL(file);});body.proofMime=file.type;body.proofName=file.name;}
+            await api(`/api/electricity/meters/${id}/readings`,{method:"POST",body:JSON.stringify(body)});showToast("Reading saved.");closeElectricityAction();
+          } catch(error){showToast(error.message,"error");}
+        });
+      } else if (action === "history") {
+        const [readings,audit]=await Promise.all([api(`/api/electricity/readings?meterId=${id}`),api(`/api/electricity/audit?meterId=${id}`)]);
+        shell("Meter history", "Readings and audit trail for the selected meter.", `<section class="electricity-action-card"><h3>Readings</h3>${readings.map(r=>`<article class="electricity-history-row"><strong>${escapeHtml(validDateForDisplay(r.readingDate))}</strong><span>${r.previousReading} → ${r.currentReading} · ${r.consumption} units</span><small>${escapeHtml(r.verificationStatus)}</small></article>`).join("")||"<p>No readings.</p>"}<h3>Audit trail</h3>${audit.map(a=>`<article class="electricity-history-row"><strong>${escapeHtml(a.action)}</strong><span>${escapeHtml(a.details)}</span><small>${escapeHtml(new Date(a.createdAt).toLocaleString())}</small></article>`).join("")||"<p>No audit history.</p>"}</section>`);
+      } else if (action === "correct") {
+        shell("Request meter reading correction", "Enter the corrected current reading and mandatory reason.", `<section class="electricity-action-card"><form id="readingCorrectionForm"><label>Corrected current reading<input name="correctedCurrentReading" type="number" min="0" step=".001" required></label><label>Mandatory correction reason<textarea name="reason" maxlength="1000" required></textarea></label><button class="button button-primary" type="submit">Submit correction request</button></form></section>`);
+        submit("readingCorrectionForm",`/api/electricity/readings/${id}/corrections`,"POST",form=>Object.fromEntries(new FormData(form).entries()),"Correction request submitted.");
+      } else if (action === "replace") {
+        shell("Replace meter", "Create a replacement meter while preserving previous records.", `<section class="electricity-action-card"><form id="electricityReplaceForm"><label>New meter name<input name="meterName" required></label><label>Serial number<input name="serialNumber" required></label><label>Effective date<input name="effectiveDate" type="date" required></label><label>Initial reading<input name="initialReading" type="number" min="0" step=".001" required></label><label>Meter factor<input name="meterFactor" type="number" min=".0001" step=".0001" value="1" required></label><button class="button button-primary" type="submit">Replace meter</button></form></section>`);
+        submit("electricityReplaceForm",`/api/electricity/meters/${id}/replace`,"POST",form=>Object.fromEntries(new FormData(form).entries()),"Meter replaced.");
+      } else if (action === "bill-correct") {
+        shell("Request bill correction", "Enter the proposed corrected amount and reason.", `<section class="electricity-action-card"><form id="billCorrectionForm"><label>Corrected bill amount<input name="correctedAmount" type="number" min="0" step=".01" required></label><label>Mandatory correction reason<textarea name="reason" maxlength="1000" required></textarea></label><label>Affected meter reading ID (optional)<input name="affectedReadingId" maxlength="36"></label><button class="button button-primary" type="submit">Submit correction</button></form></section>`);
+        submit("billCorrectionForm",`/api/electricity/bills/${id}/corrections`,"POST",form=>Object.fromEntries(new FormData(form).entries()),"Bill correction requested.");
+      } else if (action === "bill-correction-review") {
+        shell("Review bill correction", `${status==="rejected"?"Reject":"Approve"} the selected bill correction.`, `<section class="electricity-action-card"><form id="billCorrectionReviewForm"><input type="hidden" name="status" value="${escapeHtml(status)}"><label>${status==="rejected"?"Rejection reason":"Approval note"}<textarea name="reviewReason" maxlength="1000" ${status==="rejected"?"required":""}></textarea></label><button class="button button-primary" type="submit">${status==="rejected"?"Reject correction":"Approve correction"}</button></form></section>`);
+        submit("billCorrectionReviewForm",`/api/electricity/bill-corrections/${id}/review`,"PATCH",form=>Object.fromEntries(new FormData(form).entries()),`Bill correction ${status}.`);
+      } else if (action === "assign") {
+        const disputes=await api("/api/electricity/disputes"), dispute=disputes.find(d=>d.id===id);
+        if(!dispute)throw new Error("Dispute not found.");
+        shell("Assign dispute", `${dispute.residentName} · ${dispute.propertyName}`, `<section class="electricity-action-card"><form id="disputeAssignForm"><label>Responsible staff<select name="staffId" required><option value="">Choose staff</option>${(state.staff||[]).filter(s=>s.active&&s.propertyIds.includes(dispute.propertyId)).map(s=>`<option value="${escapeHtml(s.id)}">${escapeHtml(s.name)}</option>`).join("")}</select></label><button class="button button-primary" type="submit">Assign dispute</button></form></section>`);
+        submit("disputeAssignForm",`/api/electricity/disputes/${id}/assign`,"PATCH",form=>Object.fromEntries(new FormData(form).entries()),"Dispute assigned.");
+      } else if (action === "response") {
+        shell("Add dispute response", "Add a review comment or response for the resident.", `<section class="electricity-action-card"><form id="disputeResponseForm"><label>Response or review comment<textarea name="comment" maxlength="3000" required></textarea></label><button class="button button-primary" type="submit">Add response</button></form></section>`);
+        submit("disputeResponseForm",`/api/electricity/disputes/${id}/responses`,"POST",form=>Object.fromEntries(new FormData(form).entries()),"Response added.");
+      } else if (action === "resolve") {
+        shell("Resolve electricity dispute", "Choose the outcome, enter the reason, and provide a revised amount when applicable.", `<section class="electricity-action-card"><form id="disputeResolveForm"><label>Outcome<select name="status" required><option value="">Choose outcome</option><option value="approved">Approved</option><option value="rejected">Rejected</option><option value="partially_approved">Partially Approved</option></select></label><label>Resolution reason<textarea name="reason" maxlength="3000" required></textarea></label><label>Revised final bill amount<input name="revisedAmount" type="number" min="0" step=".01"></label><button class="button button-primary" type="submit">Resolve dispute</button></form></section>`);
+        submit("disputeResolveForm",`/api/electricity/disputes/${id}/resolve`,"PATCH",form=>{const body=Object.fromEntries(new FormData(form).entries());body.revisedAmount=body.revisedAmount?Number(body.revisedAmount):null;return body;},"Dispute resolved.");
+      } else if (action === "reading-verify") {
+        shell("Review meter reading", "Verify or reject the selected meter reading.", `<section class="electricity-action-card"><form id="readingVerifyForm"><label>Decision<select name="status" required><option value="verified">Verified</option><option value="rejected">Rejected</option></select></label><label>Review reason<textarea name="reason" maxlength="500"></textarea></label><button class="button button-primary" type="submit">Save decision</button></form></section>`);
+        submit("readingVerifyForm",`/api/electricity/readings/${id}/verify`,"PATCH",form=>Object.fromEntries(new FormData(form).entries()),"Reading review saved.");
+      } else if (action === "correction-reading") {
+        shell("Request reading correction", "Enter the corrected reading and reason.", `<section class="electricity-action-card"><form id="readingCorrectionForm"><label>Corrected current reading<input name="correctedCurrentReading" type="number" min="0" step=".001" required></label><label>Mandatory correction reason<textarea name="reason" maxlength="1000" required></textarea></label><button class="button button-primary" type="submit">Submit correction</button></form></section>`);
+        submit("readingCorrectionForm",`/api/electricity/readings/${id}/corrections`,"POST",form=>Object.fromEntries(new FormData(form).entries()),"Correction request submitted.");
+      } else if (action === "correction-review") {
+        shell("Review reading correction", "Approve or reject the correction request.", `<section class="electricity-action-card"><form id="correctionReviewForm"><label>Decision<select name="status" required><option value="approved">Approved</option><option value="rejected">Rejected</option></select></label><label>Review reason<textarea name="reviewReason" maxlength="1000"></textarea></label><button class="button button-primary" type="submit">Save review</button></form></section>`);
+        submit("correctionReviewForm",`/api/electricity/corrections/${id}/review`,"PATCH",form=>Object.fromEntries(new FormData(form).entries()),"Correction review saved.");
+      } else {
+        throw new Error("This electricity action is not available.");
+      }
+    } catch(error) {
+      shell("Electricity action unavailable", "The selected action could not be opened.", `<div class="error-state"><p>${escapeHtml(error.message)}</p><button class="button button-secondary" type="button" data-electricity-back>Back to electricity</button></div>`);
+      moduleContent.querySelector("[data-electricity-back]").addEventListener("click", closeElectricityAction);
+    }
+  }
+
+  async function renderResidentElectricityBills(moduleContent) {
+    moduleContent.innerHTML = `<section class="resident-electricity"><div class="loading-state">Loading electricity bills…</div></section>`;
+    try {
+      const [bills,disputes,notifications]=await Promise.all([api("/api/electricity/bills"),api("/api/electricity/disputes"),api("/api/electricity/notifications")]);
+      const statusText=s=>({draft:"Draft",due:"Due",disputed:"Disputed",paid:"Paid"}[s]||s);
+      const disputeStatus=s=>({pending:"Pending",under_review:"Under Review",approved:"Approved",rejected:"Rejected",partially_approved:"Partially Approved"}[s]||s);
+      const rows=bills.map(b=>{
+        const tariff=b.tariffSnapshot||{};
+        return `<article class="resident-electricity-bill"><div class="resident-bill-property"><span class="electricity-card-icon">${iconMarkup("zap",18)}</span><div><strong>${escapeHtml(b.propertyName)}</strong><small>${escapeHtml(b.roomName||"Common area")} · ${escapeHtml(b.meterName)}</small></div></div><div class="resident-bill-period"><span>Billing period</span><strong>${escapeHtml(validDateForDisplay(b.billingPeriod))}</strong><small>${b.previousReading} → ${b.currentReading} · ${b.consumption} units · factor ${b.meterFactor}</small></div><div class="resident-bill-tariff"><span>Tariff & sharing</span><strong>${tariff.tariffType==="slab"?"Slab tariff":"Flat tariff"}</strong><small>${b.allocationType} · ${b.allocationPercentage==null?"resident allocation":`${b.allocationPercentage}%`}</small></div><div class="resident-bill-charge"><span>Final payable</span><strong>₹${b.chargeAmount}</strong><small>Fixed ₹${b.fixedCharge} · Additional ₹${b.additionalCharge}</small></div><div class="resident-bill-payment"><span>Payment</span><strong>₹${b.paidAmount} paid</strong><small>₹${b.outstandingAmount} outstanding · ${b.paymentReference?`Payment ${escapeHtml(b.paymentReference)}`:"No reference"}</small></div><div class="resident-bill-status"><span class="status-pill ${escapeHtml(b.billStatus)}">${escapeHtml(statusText(b.billStatus))}</span><small>${b.billStatus==="paid"?"Payment completed":"Current bill status"}</small></div><div class="resident-bill-actions"><a class="button button-secondary" href="/api/electricity/bills/${escapeHtml(b.id)}/pdf" download>Download bill</a>${b.billStatus==="paid"?`<a class="button button-secondary" href="/api/electricity/bills/${escapeHtml(b.id)}/receipt.pdf" download>Receipt</a>`:""}<button class="button button-secondary" data-bill-dispute="${escapeHtml(b.id)}">Raise dispute</button></div></article>`;
+      }).join("");
+      const disputeRows=disputes.map(d=>`<article class="resident-electricity-bill"><div><strong>${escapeHtml(d.category.replace(/_/g," "))}</strong><small>${escapeHtml(d.propertyName)} · ${escapeHtml(validDateForDisplay(d.billingPeriod))}</small></div><div><span>Submitted</span><strong>${escapeHtml(new Date(d.submittedAt).toLocaleString())}</strong><small>${escapeHtml(d.description)}</small></div><div><span>Status</span><strong>${escapeHtml(disputeStatus(d.status))}</strong><small>${d.assignedStaffName?`Assigned: ${escapeHtml(d.assignedStaffName)}`:"Awaiting assignment"}</small></div><div><span>Resolution</span><strong>${d.resolutionReason?escapeHtml(d.resolutionReason):"Pending"}</strong><small>${d.revisedAmount==null?"":`Revised amount ₹${d.revisedAmount} · Adjustment ₹${d.adjustmentAmount}`}</small></div><div>${d.responses.map(r=>`<small>${escapeHtml(r.responderName)} (${escapeHtml(r.responderRole)}): ${escapeHtml(r.comment)}</small>`).join("")||"<small>No responses yet.</small>"}</div><div>${d.history.map(h=>`<small>${escapeHtml(h.action)} · ${escapeHtml(new Date(h.createdAt).toLocaleString())}</small>`).join("")}</div><div>${d.evidence.map(e=>`<a class="plain-link" href="/api/electricity/disputes/${escapeHtml(d.id)}/evidence/${escapeHtml(e.id)}" target="_blank" rel="noopener">${escapeHtml(e.originalName)}</a>`).join("")||"<small>No evidence uploaded.</small>"}</div></article>`).join("");
+      moduleContent.innerHTML=`<section class="resident-electricity"><div class="resident-electricity-heading"><div><p class="eyebrow">ELECTRICITY BILLS</p><h2>Your electricity bills</h2><p>Review consumption, tariff, sharing, charges, payments and dispute progress.</p></div><span>${iconMarkup("zap",24)}</span></div><div class="resident-electricity-summary"><article><span>Total bills</span><strong>${bills.length}</strong></article><article><span>Outstanding</span><strong>₹${bills.reduce((sum,b)=>sum+b.outstandingAmount,0).toFixed(2)}</strong></article><article><span>Disputes</span><strong>${disputes.length}</strong></article></div><section class="resident-electricity-list"><div><h3>Billing history</h3><p>${bills.length} bill${bills.length===1?"":"s"} · bills and receipts remain downloadable</p></div>${rows||`<div class="empty-state">No electricity bills have been generated yet.</div>`}</section><section class="resident-electricity-list"><div><h3>Dispute history</h3><p>${disputes.length} dispute${disputes.length===1?"":"s"} · complete status and response history</p></div>${disputeRows||`<div class="empty-state">No disputes submitted.</div>`}</section><section class="resident-electricity-list"><div><h3>Notifications</h3><p>${notifications.length} recent updates</p></div>${notifications.map(n=>`<article class="resident-electricity-bill"><div><strong>${escapeHtml(n.type.replace(/_/g," "))}</strong><small>${escapeHtml(new Date(n.createdAt).toLocaleString())}</small></div><div><span>${escapeHtml(n.message)}</span></div></article>`).join("")||`<div class="empty-state">No electricity notifications.</div>`}</section><div id="residentDisputeForm"></div></section>`;
+      moduleContent.querySelectorAll("[data-bill-dispute]").forEach(button=>button.addEventListener("click",()=>openElectricityAction("dispute",button.dataset.billDispute)));
+    } catch(error) {
+      moduleContent.innerHTML=`<section class="resident-electricity"><div class="error-state"><h3>Electricity bills could not be loaded</h3><p>${escapeHtml(error.message)}</p><button class="button button-secondary" id="retryResidentElectricity" type="button">Retry</button></div></section>`;
+      moduleContent.querySelector("#retryResidentElectricity")?.addEventListener("click",()=>renderResidentElectricityBills(moduleContent));
+    }
+  }
+
+  async function renderElectricityDashboard(moduleContent) {
+    moduleContent.innerHTML = `<section class="electricity-dashboard"><div class="loading-state">Loading electricity workspace…</div></section>`;
+    try {
+      const [meters, tariffs, rooms, residents, bills, billCorrections, disputes] = await Promise.all([api("/api/electricity/meters"),api("/api/electricity/tariffs"),api("/api/electricity/rooms"),api("/api/residents"),api("/api/electricity/bills"),api("/api/electricity/bill-corrections"),api("/api/electricity/disputes")]);
+      const propertyOptions=state.properties.map(p=>`<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)}</option>`).join("");
+      const roomOptions=rooms;
+      const meterRows=meters.map(m=>`<article class="electricity-meter-row" data-meter-property="${escapeHtml(m.propertyId)}" data-meter-room="${escapeHtml(m.roomId||"")}" data-meter-type="${escapeHtml(m.meterType)}" data-meter-status-row="${escapeHtml(m.status)}" data-meter-search="${escapeHtml(`${m.meterName} ${m.serialNumber} ${m.propertyName} ${m.roomName||""}`.toLowerCase())}"><div class="electricity-card-primary"><span class="electricity-card-icon">${iconMarkup("zap",18)}</span><div><strong>${escapeHtml(m.meterName)}</strong><small>${escapeHtml(m.serialNumber)} · ${escapeHtml(m.propertyName)}${m.roomName?` · Room ${escapeHtml(m.roomName)}`:""}</small></div></div><label class="electricity-status-select">Status<select data-meter-status="${escapeHtml(m.id)}"><option value="active" ${m.status==="active"?"selected":""}>Active</option><option value="inactive" ${m.status==="inactive"?"selected":""}>Inactive</option><option value="retired" ${m.status==="retired"?"selected":""}>Retired</option></select></label><div class="electricity-reading-value"><span>Current reading</span><strong>${m.currentReading}</strong><small>${escapeHtml(m.meterType)} meter · factor ${m.meterFactor}</small></div><div class="electricity-meter-actions"><button class="button button-secondary" data-meter-reading="${escapeHtml(m.id)}">Add reading</button><button class="button button-secondary" data-meter-history="${escapeHtml(m.id)}">History</button><button class="button button-secondary" data-meter-correct="${escapeHtml(m.id)}">Correct</button><button class="button button-secondary" data-meter-replace="${escapeHtml(m.id)}">Replace</button></div></article>`).join("");
+      const tariffRows=tariffs.map(t=>`<article class="electricity-tariff-row"><div class="electricity-card-primary"><span class="electricity-card-icon">${iconMarkup("settings",18)}</span><div><strong>${escapeHtml(t.tariffName)}</strong><small>${escapeHtml(t.propertyName)} · ${escapeHtml(t.tariffType)} tariff · from ${escapeHtml(validDateForDisplay(t.effectiveFrom))}</small></div></div><span class="status-pill ${escapeHtml(t.status)}">${escapeHtml(t.status)}</span><div class="electricity-rate-value"><span>Applicable rate</span><strong>${t.tariffType==="flat"?`${t.flatRate} / unit`:`${t.slabs.length} slabs`}</strong></div></article>`).join("");
+      const billRows=bills.map(b=>`<article class="electricity-bill-row"><div class="electricity-card-primary"><span class="electricity-card-icon">${iconMarkup("clipboard",18)}</span><div><strong>${escapeHtml(b.residentName)}</strong><small>${escapeHtml(b.propertyName)} · ${escapeHtml(b.roomName||"Common area")} · ${escapeHtml(b.meterName)}</small></div></div><div class="electricity-period-value"><span>Billing period</span><strong>${escapeHtml(validDateForDisplay(b.billingPeriod))}</strong><small>${b.consumption} units · ₹${b.chargeAmount}</small></div><label class="electricity-status-select">Status<select data-bill-status="${escapeHtml(b.id)}"><option value="draft" ${b.billStatus==="draft"?"selected":""}>Draft</option><option value="due" ${b.billStatus==="due"?"selected":""}>Due</option><option value="disputed" ${b.billStatus==="disputed"?"selected":""}>Disputed</option><option value="paid" ${b.billStatus==="paid"?"selected":""}>Paid</option></select></label><div class="electricity-outstanding-value"><span>Outstanding</span><strong>₹${b.outstandingAmount}</strong><small>${b.paidAmount?`₹${b.paidAmount} paid`:"No payment recorded"}</small></div><div class="electricity-meter-actions"><button class="button button-secondary" data-bill-correct="${escapeHtml(b.id)}">Correct bill</button></div></article>`).join("");
+      moduleContent.innerHTML=`<section class="electricity-dashboard">
+        <div class="electricity-heading"><div><p class="eyebrow">ELECTRICITY MANAGEMENT</p><h2>Room-wise electricity meters</h2><p>Configure meters, readings, tariffs, sharing rules and immutable billing snapshots.</p></div><span>${iconMarkup("zap",24)}</span></div>
+        <div class="electricity-summary"><article><span>Configured meters</span><strong>${meters.length}</strong><small>Property and room meters</small></article><article><span>Active meters</span><strong>${meters.filter(m=>m.status==="active").length}</strong><small>Ready for readings</small></article><article><span>Tariffs</span><strong>${tariffs.length}</strong><small>Property tariff history</small></article></div>
+        <div class="electricity-grid">
+          <details class="electricity-panel" open><summary><span>${iconMarkup("zap",17)}</span><span><strong>Configure meter</strong><small>Individual, shared or common-area meter</small></span>${iconMarkup("chevron-down",16)}</summary><form id="electricityMeterForm" class="electricity-form"><label>Property<select name="propertyId" required>${propertyOptions}</select></label><label>Room<select name="roomId"><option value="">Common / shared (no room)</option>${roomOptions.map(r=>`<option value="${escapeHtml(r.id)}">${escapeHtml(r.name)} · ${escapeHtml(state.properties.find(p=>p.id===r.propertyId)?.name||"Property")}</option>`).join("")}</select></label><div><label>Meter name<input name="meterName" required maxlength="100"></label><label>Serial number<input name="serialNumber" required maxlength="100"></label><label>Meter type<select name="meterType" required><option value="individual">Individual room meter</option><option value="shared">Shared meter</option><option value="common">Common-area meter</option></select></label><label>Status<select name="status"><option value="active">Active</option><option value="inactive">Inactive</option><option value="retired">Retired</option></select></label><label>Installation date<input name="installationDate" type="date" required></label><label>Initial reading<input name="initialReading" type="number" min="0" step=".001" required></label><label>Meter factor<input name="meterFactor" type="number" min=".0001" step=".0001" value="1" required></label></div><button class="button button-primary" type="submit">${iconMarkup("plus",15)} Add meter</button></form></details>
+          <details class="electricity-panel"><summary><span>${iconMarkup("settings",17)}</span><span><strong>Configure tariff</strong><small>Flat or slab tariff with fixed/additional charges</small></span>${iconMarkup("chevron-down",16)}</summary><form id="electricityTariffForm" class="electricity-form"><label>Property<select name="propertyId" required>${propertyOptions}</select></label><div><label>Tariff name<input name="tariffName" required maxlength="100"></label><label>Tariff type<select name="tariffType" required><option value="flat">Flat rate</option><option value="slab">Slab based</option></select></label><label>Effective from<input name="effectiveFrom" type="date" required></label><label>Flat rate / unit<input name="flatRate" type="number" min="0" step=".0001" value="0"></label><label>Fixed charge<input name="fixedCharge" type="number" min="0" step=".01" value="0"></label><label>Additional charge<input name="additionalCharge" type="number" min="0" step=".01" value="0"></label></div><label>Slabs (from | to | rate, one per line)<textarea name="slabs" rows="4" placeholder="0 | 100 | 8&#10;100 | 300 | 10&#10;300 |  | 12"></textarea></label><button class="button button-primary" type="submit">${iconMarkup("check",15)} Save tariff</button></form></details>
+        </div>
+        <details class="electricity-panel electricity-sharing-panel"><summary><span>${iconMarkup("users",17)}</span><span><strong>Resident sharing & billing</strong><small>Configure allocations and calculate immutable billing snapshots</small></span>${iconMarkup("chevron-down",16)}</summary><div class="electricity-sharing-grid"><form id="electricityAllocationForm" class="electricity-form"><h3>Resident sharing rule</h3><label>Meter<select name="meterId" required>${meters.map(m=>`<option value="${escapeHtml(m.id)}">${escapeHtml(m.meterName)} · ${escapeHtml(m.propertyName)}</option>`).join("")}</select></label><label>Resident stay<select name="stayId" required>${residents.map(r=>`<option value="${escapeHtml(r.id)}" data-resident="${escapeHtml(r.resident?.id||r.residentId||"")}">${escapeHtml(r.resident?.name||r.resident)} · ${escapeHtml(r.property)} · Room ${escapeHtml(r.room)}</option>`).join("")}</select></label><label>Allocation type<select name="allocationType" required><option value="individual">Individual meter</option><option value="equal">Equal shared meter</option><option value="percentage">Percentage</option><option value="custom">Custom amount</option></select></label><label>Percentage<input name="percentage" type="number" min="0" max="100" step=".01"></label><label>Custom amount<input name="customAmount" type="number" min="0" step=".01"></label><label>Effective from<input name="effectiveFrom" type="date" required></label><button class="button button-primary" type="submit">Save sharing rule</button></form><form id="electricityBillingForm" class="electricity-form"><h3>Calculate billing snapshot</h3><label>Meter<select name="meterId" required>${meters.map(m=>`<option value="${escapeHtml(m.id)}">${escapeHtml(m.meterName)} · ${escapeHtml(m.propertyName)}</option>`).join("")}</select></label><label>Tariff<select name="tariffId" required>${tariffs.map(t=>`<option value="${escapeHtml(t.id)}">${escapeHtml(t.tariffName)} · ${escapeHtml(t.propertyName)}</option>`).join("")}</select></label><label>Resident stay<select name="stayId" required>${residents.map(r=>`<option value="${escapeHtml(r.id)}" data-resident="${escapeHtml(r.resident?.id||r.residentId||"")}">${escapeHtml(r.resident?.name||r.resident)} · ${escapeHtml(r.property)} · Room ${escapeHtml(r.room)}</option>`).join("")}</select></label><label>Billing period<input name="period" type="month" required></label><button class="button button-primary" type="submit">Calculate & save snapshot</button></form></div></details>
+        <section class="electricity-list"><div class="electricity-list-heading"><h3>Configured meters</h3><p>${meters.length} meter${meters.length===1?"":"s"}</p></div><form id="electricityMeterFilters" class="electricity-filters"><label>Search<input name="search" placeholder="Name, serial, property or room"></label><label>Property<select name="propertyId"><option value="">All properties</option>${propertyOptions}</select></label><label>Room<select name="roomId"><option value="">All rooms</option>${roomOptions.map(r=>`<option value="${escapeHtml(r.id)}">${escapeHtml(r.name)}</option>`).join("")}</select></label><label>Meter type<select name="meterType"><option value="">All types</option><option value="individual">Individual</option><option value="shared">Shared</option><option value="common">Common area</option></select></label><label>Status<select name="status"><option value="">All statuses</option><option value="active">Active</option><option value="inactive">Inactive</option><option value="retired">Retired</option></select></label></form>${meterRows||`<div class="empty-state">No meters configured yet.</div>`}</section>
+        <section class="electricity-list"><div class="electricity-list-heading"><h3>Tariff history</h3><p>${tariffs.length} tariff${tariffs.length===1?"":"s"}</p></div>${tariffRows||`<div class="empty-state">No tariffs configured yet.</div>`}</section>
+        <section class="electricity-list"><div class="electricity-list-heading"><h3>Electricity bills</h3><p>${bills.length} bill${bills.length===1?"":"s"} · ₹${bills.reduce((sum,b)=>sum+b.chargeAmount,0).toFixed(2)} total · ₹${bills.reduce((sum,b)=>sum+b.outstandingAmount,0).toFixed(2)} outstanding</p></div>${billRows||`<div class="empty-state">No electricity bills generated yet.</div>`}</section>
+        <section class="electricity-bill-corrections electricity-disputes-panel"><div class="electricity-list-heading"><h3>Resident electricity disputes</h3><p>${disputes.length} dispute${disputes.length===1?"":"s"} · pending, review, resolution and history</p></div>${disputes.length?disputes.map(d=>`<article class="electricity-dispute-card"><div class="electricity-dispute-head"><span class="electricity-card-icon">${iconMarkup("clipboard",18)}</span><div><strong>${escapeHtml(d.residentName)}</strong><small>${escapeHtml(d.propertyName)} · ${escapeHtml(validDateForDisplay(d.billingPeriod))} · ${escapeHtml(d.category.replace(/_/g," "))}</small></div><span class="status-pill ${escapeHtml(d.status)}">${escapeHtml(d.status.replace(/_/g," "))}</span></div><div class="electricity-dispute-summary"><div><span>Original bill</span><strong>₹${d.originalAmount}</strong></div><div><span>Assigned staff</span><strong>${escapeHtml(d.assignedStaffName||"Unassigned")}</strong></div><div><span>Submitted</span><strong>${escapeHtml(new Date(d.submittedAt).toLocaleDateString())}</strong></div></div><div class="electricity-dispute-description"><span>Resident description</span><p>${escapeHtml(d.description)}</p>${d.evidence.map(e=>`<a class="plain-link" href="/api/electricity/disputes/${escapeHtml(d.id)}/evidence/${escapeHtml(e.id)}" target="_blank" rel="noopener">${escapeHtml(e.originalName)}</a>`).join("")}</div><div class="electricity-dispute-timeline">${d.responses.map(r=>`<small>${escapeHtml(r.responderName)}: ${escapeHtml(r.comment)}</small>`).join("")||"<small>No responses.</small>"}${d.history.map(h=>`<small>${escapeHtml(h.action)} · ${escapeHtml(new Date(h.createdAt).toLocaleString())}</small>`).join("")}</div><div class="electricity-dispute-actions">${state.user.role==="owner"?`<label>Assign staff<select data-dispute-assignee="${escapeHtml(d.id)}"><option value="">Unassigned</option>${(state.staff||[]).filter(s=>s.active&&s.propertyIds.includes(d.propertyId)).map(s=>`<option value="${escapeHtml(s.id)}" ${d.assignedStaffId===s.id?"selected":""}>${escapeHtml(s.name)}</option>`).join("")}</select></label>`:""}<button class="button button-secondary" data-dispute-response="${escapeHtml(d.id)}">Add response</button>${d.status!=="approved"&&d.status!=="rejected"&&d.status!=="partially_approved"?`<button class="button button-primary" data-dispute-resolve="${escapeHtml(d.id)}">Resolve</button>`:""}</div></article>`).join(""):`<p class="empty-inline">No resident disputes.</p>`}</section>
+        <section class="electricity-bill-corrections"><div class="electricity-list-heading"><h3>Bill correction requests</h3><p>${billCorrections.length} request${billCorrections.length===1?"":"s"}</p></div>${billCorrections.length?billCorrections.map(c=>`<article><div><strong>${escapeHtml(c.residentName)}</strong><small>${escapeHtml(c.propertyName)} · ${escapeHtml(validDateForDisplay(c.billingPeriod))}</small></div><div><span>Original</span><strong>₹${c.originalAmount}</strong><span>Corrected</span><strong>₹${c.correctedAmount}</strong></div><div><span class="status-pill ${escapeHtml(c.status)}">${escapeHtml(c.status)}</span><small>${escapeHtml(c.reason)}</small></div>${c.status==="pending"?`<div><button class="button button-primary" data-bill-correction-review="${escapeHtml(c.id)}" data-bill-correction-status="approved">Approve</button><button class="button button-secondary" data-bill-correction-review="${escapeHtml(c.id)}" data-bill-correction-status="rejected">Reject</button></div>`:""}</article>`).join(""):`<p class="empty-inline">No bill correction requests.</p>`}</section>
+        <details class="electricity-panel reading-history-panel" open><summary><span>${iconMarkup("clipboard",17)}</span><span><strong>Reading history & corrections</strong><small>Review readings, proof, suspicious entries and correction requests</small></span>${iconMarkup("chevron-down",16)}</summary><div class="reading-history-content"><form id="readingHistoryFilters" class="electricity-filters"><label>Property<select name="propertyId"><option value="">All properties</option>${propertyOptions}</select></label><label>Room<select name="roomId"><option value="">All rooms</option>${roomOptions.map(r=>`<option value="${escapeHtml(r.id)}">${escapeHtml(r.name)}</option>`).join("")}</select></label><label>Meter<select name="meterId"><option value="">All meters</option>${meters.map(m=>`<option value="${escapeHtml(m.id)}">${escapeHtml(m.meterName)} · ${escapeHtml(m.propertyName)}</option>`).join("")}</select></label><label>Date<input name="date" type="date"></label><label>Status<select name="status"><option value="">All verification statuses</option><option value="pending">Pending</option><option value="verified">Verified</option><option value="suspicious">Suspicious</option><option value="rejected">Rejected</option></select></label><button class="button button-secondary" type="submit">Apply</button></form><div id="readingHistoryList" class="reading-history-list"><p>Loading reading history…</p></div><div id="readingCorrectionList" class="reading-correction-list"></div></div></details>
+        <div id="electricityActionOutput"></div>
+      </section>`;
+      moduleContent.querySelector("#electricityMeterForm")?.addEventListener("submit",async event=>{event.preventDefault();const body=Object.fromEntries(new FormData(event.currentTarget).entries());try{await api("/api/electricity/meters",{method:"POST",body:JSON.stringify(body)});showToast("Meter configured.");await renderElectricityDashboard(moduleContent);}catch(error){showToast(error.message,"error");}});
+      moduleContent.querySelector("#electricityTariffForm")?.addEventListener("submit",async event=>{event.preventDefault();const form=event.currentTarget,body=Object.fromEntries(new FormData(form).entries());body.slabs=body.slabs.split("\n").map(line=>line.split("|").map(v=>v.trim())).filter(a=>a.length>=3).map(([from,to,rate])=>({from,to,rate}));try{await api("/api/electricity/tariffs",{method:"POST",body:JSON.stringify(body)});showToast("Tariff saved.");await renderElectricityDashboard(moduleContent);}catch(error){showToast(error.message,"error");}});
+      moduleContent.querySelector("#electricityAllocationForm")?.addEventListener("submit",async event=>{event.preventDefault();const form=event.currentTarget,body=Object.fromEntries(new FormData(form).entries()),option=form.elements.stayId.selectedOptions[0];body.residentId=option?.dataset.resident||"";try{await api("/api/electricity/allocations",{method:"POST",body:JSON.stringify(body)});showToast("Sharing rule saved.");}catch(error){showToast(error.message,"error");}});
+      moduleContent.querySelector("#electricityBillingForm")?.addEventListener("submit",async event=>{event.preventDefault();const form=event.currentTarget,body=Object.fromEntries(new FormData(form).entries()),option=form.elements.stayId.selectedOptions[0];body.residentId=option?.dataset.resident||"";body.period=`${body.period}-01`;try{const result=await api("/api/electricity/billing",{method:"POST",body:JSON.stringify(body)});showToast(`Snapshot saved: ₹${result.chargeAmount}`);}catch(error){showToast(error.message,"error");}});
+      moduleContent.addEventListener("click", event => {
+        const button = event.target.closest("button[data-bill-correct],button[data-bill-correction-review],button[data-dispute-response],button[data-dispute-resolve],button[data-meter-correct],button[data-meter-history],button[data-meter-reading],button[data-meter-replace],button[data-reading-verify],button[data-correction-reading],button[data-correction-review]");
+        if (!button) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (button.dataset.billCorrect) openElectricityAction("bill-correct",button.dataset.billCorrect);
+        else if (button.dataset.billCorrectionReview) openElectricityAction("bill-correction-review",button.dataset.billCorrectionReview,button.dataset.billCorrectionStatus);
+        else if (button.dataset.disputeResponse) openElectricityAction("response",button.dataset.disputeResponse);
+        else if (button.dataset.disputeResolve) openElectricityAction("resolve",button.dataset.disputeResolve);
+        else if (button.dataset.meterCorrect) openElectricityAction("correct",button.dataset.meterCorrect);
+        else if (button.dataset.meterHistory) openElectricityAction("history",button.dataset.meterHistory);
+        else if (button.dataset.meterReading) openElectricityAction("add-reading",button.dataset.meterReading);
+        else if (button.dataset.meterReplace) openElectricityAction("replace",button.dataset.meterReplace);
+        else if (button.dataset.readingVerify) openElectricityAction("reading-verify",button.dataset.readingVerify,button.dataset.readingStatus);
+        else if (button.dataset.correctionReading) openElectricityAction("correction-reading",button.dataset.correctionReading);
+        else if (button.dataset.correctionReview) openElectricityAction("correction-review",button.dataset.correctionReview,button.dataset.correctionStatus);
+      }, true);
+      moduleContent.addEventListener("change", event => {
+        if (!event.target.matches("[data-dispute-assignee]")) return;
+        event.stopImmediatePropagation();
+        openElectricityAction("assign",event.target.dataset.disputeAssignee);
+      }, true);
+      moduleContent.querySelectorAll("[data-bill-status]").forEach(select=>select.addEventListener("change",async event=>{const status=event.currentTarget.value,paidAmount=status==="paid"?prompt("Paid amount")||"0":"0",paymentReference=status==="paid"?prompt("Payment reference")||"":"",paymentDate=status==="paid"?prompt("Payment date (YYYY-MM-DD)",new Date().toISOString().slice(0,10))||null:null;try{await api(`/api/electricity/bills/${event.currentTarget.dataset.billStatus}/status`,{method:"PATCH",body:JSON.stringify({status,paidAmount,paymentReference,paymentDate})});showToast("Bill status updated.");await renderElectricityDashboard(moduleContent);}catch(error){showToast(error.message,"error");}}));
+      moduleContent.querySelectorAll("[data-bill-correct]").forEach(button=>button.addEventListener("click",()=>{const output=moduleContent.querySelector("#electricityActionOutput");output.innerHTML=`<section class="electricity-action-card"><h3>Request bill correction</h3><form id="billCorrectionForm"><label>Corrected bill amount<input name="correctedAmount" type="number" min="0" step=".01" required></label><label>Mandatory correction reason<textarea name="reason" maxlength="1000" required></textarea></label><label>Affected meter reading ID (optional)<input name="affectedReadingId" maxlength="36"></label><button class="button button-primary" type="submit">Submit correction</button></form></section>`;output.querySelector("#billCorrectionForm").addEventListener("submit",async event=>{event.preventDefault();try{await api(`/api/electricity/bills/${button.dataset.billCorrect}/corrections`,{method:"POST",body:JSON.stringify(Object.fromEntries(new FormData(event.currentTarget).entries()))});showToast("Bill correction requested.");}catch(error){showToast(error.message,"error");}});}));
+      moduleContent.querySelectorAll("[data-bill-correction-review]").forEach(button=>button.addEventListener("click",async()=>{const status=button.dataset.billCorrectionStatus,reviewReason=status==="rejected"?prompt("Rejection reason"):prompt("Approval note (optional)")||"";if(status==="rejected"&&!reviewReason)return;try{await api(`/api/electricity/bill-corrections/${button.dataset.billCorrectionReview}/review`,{method:"PATCH",body:JSON.stringify({status,reviewReason})});showToast(`Bill correction ${status}.`);await renderElectricityDashboard(moduleContent);}catch(error){showToast(error.message,"error");}}));
+       moduleContent.querySelectorAll("[data-dispute-assignee]").forEach(select=>select.addEventListener("change",async event=>{const staffId=event.currentTarget.value;if(!staffId)return;try{await api(`/api/electricity/disputes/${event.currentTarget.dataset.disputeAssignee}/assign`,{method:"PATCH",body:JSON.stringify({staffId})});showToast("Dispute assigned.");await renderElectricityDashboard(moduleContent);}catch(error){showToast(error.message,"error");}}));
+       moduleContent.querySelectorAll("[data-dispute-response]").forEach(button=>button.addEventListener("click",async()=>{const comment=prompt("Enter your review response or comment");if(!comment)return;try{await api(`/api/electricity/disputes/${button.dataset.disputeResponse}/responses`,{method:"POST",body:JSON.stringify({comment})});showToast("Response added.");await renderElectricityDashboard(moduleContent);}catch(error){showToast(error.message,"error");}}));
+       moduleContent.querySelectorAll("[data-dispute-resolve]").forEach(button=>button.addEventListener("click",async()=>{const status=prompt("Resolution (approved, rejected, partially_approved)");if(!["approved","rejected","partially_approved"].includes(status||""))return;const reason=prompt("Mandatory resolution reason");if(!reason)return;let revisedAmount=null;if(status!=="rejected"){revisedAmount=Number(prompt("Revised final bill amount"));if(!Number.isFinite(revisedAmount)||revisedAmount<0)return;}if(!confirm(`Resolve this dispute as ${status}?`))return;try{await api(`/api/electricity/disputes/${button.dataset.disputeResolve}/resolve`,{method:"PATCH",body:JSON.stringify({status,reason,revisedAmount})});showToast(`Dispute ${status}.`);await renderElectricityDashboard(moduleContent);}catch(error){showToast(error.message,"error");}}));
+      moduleContent.querySelector("#electricityMeterFilters")?.addEventListener("input",event=>{const form=event.currentTarget,search=form.elements.search.value.trim().toLowerCase(),propertyId=form.elements.propertyId.value,roomId=form.elements.roomId.value,meterType=form.elements.meterType.value,status=form.elements.status.value;moduleContent.querySelectorAll(".electricity-meter-row").forEach(row=>{const visible=(!search||row.dataset.meterSearch.includes(search))&&(!propertyId||row.dataset.meterProperty===propertyId)&&(!roomId||row.dataset.meterRoom===roomId)&&(!meterType||row.dataset.meterType===meterType)&&(!status||row.dataset.meterStatusRow===status);row.hidden=!visible;});});
+      const loadReadingHistory=async filters=>{const params=new URLSearchParams();Object.entries(filters||{}).forEach(([k,v])=>{if(v)params.set(k,v);});try{const [history,corrections]=await Promise.all([api(`/api/electricity/reading-history${params.size?`?${params}`:""}`),api(`/api/electricity/corrections${params.size?`?${params}`:""}`)]);moduleContent.querySelector("#readingHistoryList").innerHTML=history.length?history.map(r=>`<article class="reading-history-row ${r.suspicious?"reading-suspicious":""}"><div><strong>${escapeHtml(r.meterName)}</strong><small>${escapeHtml(r.propertyName)}${r.roomName?` · Room ${escapeHtml(r.roomName)}`:""} · ${escapeHtml(r.serialNumber)}</small></div><div><span>Reading date</span><strong>${escapeHtml(validDateForDisplay(r.readingDate))}</strong><small>${r.previousReading} → ${r.currentReading} · ${r.consumption} units</small></div><div><span>Submitted</span><strong>${escapeHtml(r.recordedByName)}</strong><small>${escapeHtml(new Date(r.submittedAt).toLocaleString())}</small></div><div><span class="status-pill ${escapeHtml(r.verificationStatus)}">${escapeHtml(r.verificationStatus)}</span>${r.suspicious?`<small class="reading-warning">${escapeHtml(r.abnormalReason)}</small>`:""}${r.proofPath?`<a class="plain-link" href="/api/electricity/readings/${escapeHtml(r.id)}/proof" target="_blank" rel="noopener">View proof</a>`:""}${r.verificationStatus==="suspicious"?`<button class="button button-secondary" data-reading-verify="${escapeHtml(r.id)}" data-reading-status="verified">Verify</button><button class="button button-secondary" data-reading-verify="${escapeHtml(r.id)}" data-reading-status="rejected">Reject</button>`:""}</div><div class="reading-row-actions"><button class="button button-secondary" data-correction-reading="${escapeHtml(r.id)}">Request correction</button></div></article>`).join(""):`<div class="empty-state">No meter readings match this view.</div>`;moduleContent.querySelector("#readingCorrectionList").innerHTML=`<section class="reading-correction-panel"><h3>Correction requests</h3>${corrections.length?corrections.map(c=>`<article><div><strong>${escapeHtml(c.meterName)}</strong><small>${escapeHtml(c.propertyName)} · ${escapeHtml(c.readingDate)}</small></div><div><span>Original</span><strong>${c.originalCurrentReading}</strong><span>Corrected</span><strong>${c.correctedCurrentReading}</strong></div><div><span class="status-pill ${escapeHtml(c.status)}">${escapeHtml(c.status)}</span><small>${escapeHtml(c.reason)}</small></div>${c.status==="pending"?`<div><button class="button button-primary" data-correction-review="${escapeHtml(c.id)}" data-correction-status="approved">Approve</button><button class="button button-secondary" data-correction-review="${escapeHtml(c.id)}" data-correction-status="rejected">Reject</button></div>`:""}</article>`).join(""):`<p class="empty-inline">No correction requests.</p>`}</section>`;moduleContent.querySelectorAll("[data-reading-verify]").forEach(button=>button.addEventListener("click",async()=>{const status=button.dataset.readingStatus,reason=status==="rejected"?prompt("Rejection reason"):prompt("Verification note (optional)")||"";if(status==="rejected"&&!reason)return;try{await api(`/api/electricity/readings/${button.dataset.readingVerify}/verify`,{method:"PATCH",body:JSON.stringify({status,reason})});showToast(`Reading ${status}.`);await loadReadingHistory();}catch(error){showToast(error.message,"error");}}));moduleContent.querySelectorAll("[data-correction-reading]").forEach(button=>button.addEventListener("click",()=>{const output=moduleContent.querySelector("#electricityActionOutput");output.innerHTML=`<section class="electricity-action-card"><h3>Request reading correction</h3><form id="readingCorrectionForm"><label>Corrected current reading<input name="correctedCurrentReading" type="number" min="0" step=".001" required></label><label>Mandatory correction reason<textarea name="reason" maxlength="1000" required></textarea></label><button class="button button-primary" type="submit">Submit correction request</button></form></section>`;output.querySelector("#readingCorrectionForm").addEventListener("submit",async event=>{event.preventDefault();try{await api(`/api/electricity/readings/${button.dataset.correctionReading}/corrections`,{method:"POST",body:JSON.stringify(Object.fromEntries(new FormData(event.currentTarget).entries()))});showToast("Correction request submitted.");await loadReadingHistory();}catch(error){showToast(error.message,"error");}});}));moduleContent.querySelectorAll("[data-correction-review]").forEach(button=>button.addEventListener("click",async()=>{const status=button.dataset.correctionStatus,reviewReason=status==="rejected"?prompt("Rejection reason"):prompt("Approval note (optional)")||"";if(status==="rejected"&&!reviewReason)return;try{await api(`/api/electricity/corrections/${button.dataset.correctionReview}/review`,{method:"PATCH",body:JSON.stringify({status,reviewReason})});showToast(`Correction ${status}.`);await loadReadingHistory();}catch(error){showToast(error.message,"error");}}));}catch(error){moduleContent.querySelector("#readingHistoryList").innerHTML=`<p class="error-inline">${escapeHtml(error.message)}</p>`;}};loadReadingHistory();      moduleContent.querySelector("#readingHistoryFilters")?.addEventListener("submit",event=>{event.preventDefault();loadReadingHistory(Object.fromEntries(new FormData(event.currentTarget).entries()));});
+      moduleContent.querySelectorAll("[data-meter-correct]").forEach(button=>button.addEventListener("click",()=>{
+        const meterId=button.dataset.meterCorrect,filters=moduleContent.querySelector("#readingHistoryFilters"),panel=moduleContent.querySelector(".reading-history-panel");
+        if(filters)filters.elements.meterId.value=meterId;
+        if(panel)panel.open=true;
+        loadReadingHistory({meterId});
+        panel?.scrollIntoView({behavior:"smooth",block:"start"});
+      }));
+      moduleContent.querySelectorAll("[data-meter-status]").forEach(select=>select.addEventListener("change",async event=>{const status=event.currentTarget.value,effectiveDate=prompt("Effective date (YYYY-MM-DD)",new Date().toISOString().slice(0,10));if(!effectiveDate)return;try{await api(`/api/electricity/meters/${event.currentTarget.dataset.meterStatus}/status`,{method:"PATCH",body:JSON.stringify({status,effectiveDate})});showToast("Meter status updated.");await renderElectricityDashboard(moduleContent);}catch(error){showToast(error.message,"error");}}));
+      moduleContent.querySelectorAll("[data-meter-history]").forEach(button=>button.addEventListener("click",async()=>{const output=moduleContent.querySelector("#electricityActionOutput");output.innerHTML=`<section class="electricity-action-card"><h3>Meter history</h3><p>Loading…</p></section>`;try{const [readings,audit]=await Promise.all([api(`/api/electricity/readings?meterId=${button.dataset.meterHistory}`),api(`/api/electricity/audit?meterId=${button.dataset.meterHistory}`)]);output.innerHTML=`<section class="electricity-action-card"><h3>Meter history</h3><h4>Readings</h4>${readings.map(r=>`<p>${escapeHtml(r.readingDate)} · ${r.previousReading} → ${r.currentReading} · ${r.consumption} units</p>`).join("")||`<p>No readings.</p>`}<h4>Audit</h4>${audit.map(a=>`<p><strong>${escapeHtml(a.action)}</strong> · ${escapeHtml(a.details)} · ${escapeHtml(new Date(a.createdAt).toLocaleString())}</p>`).join("")||`<p>No audit history.</p>`}</section>`;}catch(error){output.innerHTML=`<p class="error-inline">${escapeHtml(error.message)}</p>`;}}));
+      moduleContent.querySelectorAll("[data-meter-reading]").forEach(button=>button.addEventListener("click",()=>{const meter=meters.find(m=>m.id===button.dataset.meterReading),output=moduleContent.querySelector("#electricityActionOutput");output.innerHTML=`<section class="electricity-action-card"><h3>Add meter reading</h3><div class="reading-reference"><span>Previous reading</span><strong>${meter?.currentReading||0}</strong><small>${escapeHtml(meter?.meterName||"Meter")} · factor ${meter?.meterFactor||1}</small></div><form id="electricityReadingForm"><label>Reading date<input name="readingDate" type="date" max="${new Date().toISOString().slice(0,10)}" required></label><label>Current reading<input name="currentReading" type="number" min="0" step=".001" required></label><label>Meter factor<input name="meterFactor" type="number" min=".0001" step=".0001" value="${meter?.meterFactor||1}" required></label><label>Reading photograph / proof<input name="proof" type="file" accept=".pdf,.jpg,.jpeg,.png,image/jpeg,image/png,application/pdf"></label><label class="reading-verification-toggle"><input name="verificationConfirmed" type="checkbox"> I verified this reading and confirmed any suspicious or lower value.</label><button class="button button-primary" type="submit">Save reading</button></form></section>`;output.querySelector("#electricityReadingForm").addEventListener("submit",async event=>{event.preventDefault();const form=event.currentTarget,file=form.elements.proof.files[0],body=Object.fromEntries(new FormData(form).entries());body.verificationConfirmed=form.elements.verificationConfirmed.checked;if(file){if(file.size>5*1024*1024){showToast("Reading proof must be 5 MB or smaller.","error");return;}body.proofBase64=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(",")[1]);reader.onerror=reject;reader.readAsDataURL(file);});body.proofMime=file.type;body.proofName=file.name;}try{await api(`/api/electricity/meters/${button.dataset.meterReading}/readings`,{method:"POST",body:JSON.stringify(body)});showToast("Reading saved.");await renderElectricityDashboard(moduleContent);}catch(error){showToast(error.message,"error");}});})); 
+      moduleContent.querySelectorAll("[data-meter-replace]").forEach(button=>button.addEventListener("click",()=>{const output=moduleContent.querySelector("#electricityActionOutput");output.innerHTML=`<section class="electricity-action-card"><h3>Replace meter</h3><form id="electricityReplaceForm"><label>New meter name<input name="meterName" required></label><label>Serial number<input name="serialNumber" required></label><label>Effective date<input name="effectiveDate" type="date" required></label><label>Initial reading<input name="initialReading" type="number" min="0" step=".001" required></label><label>Meter factor<input name="meterFactor" type="number" min=".0001" step=".0001" value="1" required></label><button class="button button-primary" type="submit">Replace meter</button></form></section>`;output.querySelector("#electricityReplaceForm").addEventListener("submit",async event=>{event.preventDefault();if(!confirm("Replace this meter? Previous readings and billing records will remain unchanged."))return;try{await api(`/api/electricity/meters/${button.dataset.meterReplace}/replace`,{method:"POST",body:JSON.stringify(Object.fromEntries(new FormData(event.currentTarget).entries()))});showToast("Meter replaced.");await renderElectricityDashboard(moduleContent);}catch(error){showToast(error.message,"error");}});}));
+    } catch(error) {
+      moduleContent.innerHTML=`<section class="electricity-dashboard"><div class="error-state"><h3>Electricity workspace could not be loaded</h3><p>${escapeHtml(error.message)}</p><button class="button button-secondary" id="retryElectricity" type="button">Retry</button></div></section>`;
+      moduleContent.querySelector("#retryElectricity")?.addEventListener("click",()=>renderElectricityDashboard(moduleContent));
+    }
+  }
+
+  async function renderResidentProfileDashboard(moduleContent) {
+    const role = state.user.role;
+    moduleContent.innerHTML = `<section class="resident-profile-dashboard"><div class="loading-state">Loading resident profiles…</div></section>`;
+    try {
+      const profiles = await api("/api/resident-profiles");
+      const requestedResidentId = moduleContent.dataset.selectedResidentId;
+      const selectedProfile = profiles.find(p => p.residentId === requestedResidentId) || profiles[0];
+      const selectedId = selectedProfile?.residentId;
+      const [documents, notifications] = selectedId ? await Promise.all([
+        api(`/api/resident-documents?residentId=${encodeURIComponent(selectedId)}`),
+        api("/api/resident-document-notifications")
+      ]) : [[],[]];
+      const profile = selectedProfile || null;
+      const statusText = s => ({pending:"Pending",approved:"Approved",rejected:"Rejected",expired:"Expired"}[s] || s);
+      const profileSelector = ["owner","staff"].includes(role) && profiles.length ? `<label class="resident-profile-selector">Resident<select id="residentProfileSelect">${profiles.map(p => `<option value="${escapeHtml(p.residentId)}">${escapeHtml(p.fullName)} · ${escapeHtml(p.propertyName || "No active stay")} · Room ${escapeHtml(p.room || "—")}</option>`).join("")}</select></label>` : "";
+      const residentProfileForm = profile ? `<form id="residentProfileForm" class="resident-profile-form">
+        <div class="resident-profile-section-heading"><span>${iconMarkup("users",18)}</span><div><h3>Personal & contact details</h3><p>Keep contact and emergency information current.</p></div></div>
+        <div class="resident-profile-grid"><label>Full name<input value="${escapeHtml(profile.fullName)}" disabled></label><label>Phone<input value="${escapeHtml(profile.phone)}" disabled></label><label>Contact phone<input name="contactPhone" maxlength="30" value="${escapeHtml(profile.contactPhone)}"></label><label>Email<input name="email" type="email" maxlength="254" value="${escapeHtml(profile.email)}"></label><label>Preferred language<input name="preferredLanguage" maxlength="60" value="${escapeHtml(profile.preferredLanguage)}" placeholder="e.g. English"></label><label>Home address<textarea name="address" maxlength="500" placeholder="Current address">${escapeHtml(profile.address)}</textarea></label></div>
+        <div class="resident-profile-section-heading"><span>${iconMarkup("shield",18)}</span><div><h3>Emergency contact</h3><p>Who should be contacted in an emergency?</p></div></div>
+        <div class="resident-profile-grid"><label>Emergency contact name<input name="emergencyName" maxlength="100" value="${escapeHtml(profile.emergencyName)}"></label><label>Phone<input name="emergencyPhone" maxlength="30" value="${escapeHtml(profile.emergencyPhone)}"></label><label>Relationship<input name="emergencyRelation" maxlength="60" value="${escapeHtml(profile.emergencyRelation)}"></label></div>
+        <div class="resident-profile-section-heading"><span>${iconMarkup("building",18)}</span><div><h3>Occupation & guarantor</h3><p>Employment and guarantor details for property records.</p></div></div>
+        <div class="resident-profile-grid"><label>Occupation<input name="occupation" maxlength="120" value="${escapeHtml(profile.occupation)}"></label><label>Employer<input name="employer" maxlength="150" value="${escapeHtml(profile.employer)}"></label><label>Guarantor name<input name="guarantorName" maxlength="100" value="${escapeHtml(profile.guarantorName)}"></label><label>Guarantor phone<input name="guarantorPhone" maxlength="30" value="${escapeHtml(profile.guarantorPhone)}"></label><label>Guarantor relationship<input name="guarantorRelation" maxlength="60" value="${escapeHtml(profile.guarantorRelation)}"></label><label>Guarantor address<textarea name="guarantorAddress" maxlength="500">${escapeHtml(profile.guarantorAddress)}</textarea></label></div>
+        <div class="resident-profile-save"><span>Profile changes are recorded in the audit history.</span><button class="button button-primary" type="submit">${iconMarkup("check",15)} Save profile</button></div>
+      </form>` : `<div class="empty-state">No active resident profile was found.</div>`;
+      const ownerProfileSummary = profile ? `<section class="resident-profile-overview"><div class="resident-profile-section-heading"><span>${iconMarkup("users",18)}</span><div><h3>Selected resident</h3><p>Resident profile details are maintained by the resident account.</p></div></div><div class="resident-profile-overview-grid"><article><span>Resident</span><strong>${escapeHtml(profile.fullName)}</strong><small>${escapeHtml(profile.phone || "No phone on record")}</small></article><article><span>Property</span><strong>${escapeHtml(profile.propertyName || "No active stay")}</strong><small>${profile.room ? `Room ${escapeHtml(profile.room)}` : "No room assigned"}</small></article><article><span>Stay status</span><strong>${escapeHtml(profile.stayStatus || "No active stay")}</strong><small>${profile.stayId ? "Active stay linked" : "Profile without active stay"}</small></article></div><div class="resident-profile-managed-note">${iconMarkup("shield",16)} Personal contact, emergency, occupation and guarantor fields are managed on the Resident dashboard.</div></section>` : `<div class="empty-state">No active resident profile was found.</div>`;
+      const profileForm = role === "resident" ? residentProfileForm : ownerProfileSummary;
+      const documentRows = documents.map(d => `<article class="resident-document-row"><span class="resident-document-icon">${iconMarkup(d.documentType === "rental_agreement" ? "clipboard" : "shield",18)}</span><div><strong>${escapeHtml(d.title)}</strong><small>${escapeHtml(d.originalName)} · ${escapeHtml(d.documentType.replace(/_/g," "))}</small>${d.expiryDate ? `<small>Expires ${escapeHtml(validDateForDisplay(d.expiryDate))}</small>` : ""}${d.rejectionReason ? `<small class="document-rejection">Rejected: ${escapeHtml(d.rejectionReason)}</small>` : ""}</div><span class="status-pill ${escapeHtml(d.status)}">${escapeHtml(statusText(d.status))}</span><div class="resident-document-actions"><a class="button button-secondary" href="/api/resident-documents/${encodeURIComponent(d.id)}/download" target="_blank" rel="noopener">Download</a><label class="button button-secondary resident-replace-button">Replace<input type="file" accept=".pdf,.jpg,.jpeg,.png" data-doc-replace="${escapeHtml(d.id)}" hidden></label>${["owner","staff"].includes(role) && d.status === "pending" ? `<button class="button button-primary" data-doc-verify="${escapeHtml(d.id)}" data-doc-status="approved">Approve</button><button class="button button-secondary" data-doc-verify="${escapeHtml(d.id)}" data-doc-status="rejected">Reject</button>` : ""}<button class="button button-secondary" data-doc-delete="${escapeHtml(d.id)}">Delete</button></div></article>`).join("");
+      const uploadForm = role === "resident" && profile?.stayId ? `<details class="resident-document-upload" open><summary><span class="resident-upload-summary-icon">${iconMarkup("plus",17)}</span><span><strong>Upload a document</strong><small>PDF, JPEG or PNG · maximum 5 MB</small></span><span class="resident-upload-chevron">${iconMarkup("chevron-down",16)}</span></summary><form id="residentDocumentUpload" class="resident-document-upload-form"><div class="resident-upload-fields"><label>Document type<select name="documentType" required><option value="identity_proof">Identity proof</option><option value="address_proof">Address proof</option><option value="rental_agreement">Rental agreement</option><option value="guarantor_document">Guarantor document</option></select></label><label>Document title<input name="title" required maxlength="150" placeholder="e.g. Aadhaar card"></label><label>Expiry date<input name="expiryDate" type="date"></label><label class="resident-file-field">Choose file<span class="resident-file-control">${iconMarkup("arrow-up-right",16)}<span>Choose PDF, JPEG or PNG</span><input name="file" type="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" required></span><small class="resident-file-name">No file selected</small></label></div><div class="resident-upload-progress" hidden><span></span><small>Preparing secure upload…</small></div><div class="resident-upload-actions"><span>Files are stored privately and checked before verification.</span><button class="button button-primary" type="submit">${iconMarkup("arrow-up-right",15)} Upload document</button></div></form></details>` : "";
+      const pendingCount = documents.filter(d => d.status === "pending").length;
+      const expiringCount = documents.filter(d => d.expiryDate && new Date(d.expiryDate) <= new Date(Date.now() + 30*86400000)).length;
+      moduleContent.innerHTML = `<section class="resident-profile-dashboard">
+        <div class="resident-profile-heading"><div><p class="eyebrow">RESIDENT PROFILE & DOCUMENTS</p><h2>${role === "resident" ? "Your profile & documents" : "Resident profiles & documents"}</h2><p>${role === "resident" ? "Keep your details current, upload private documents and track verification." : "Review resident details, verify documents and monitor pending or expiring records."}</p></div><span>${iconMarkup("users",24)}</span></div>
+        ${profileSelector}
+        <div class="resident-profile-summary"><article><span>Documents</span><strong>${documents.length}</strong><small>Stored securely</small></article><article><span>Pending review</span><strong>${pendingCount}</strong><small>Awaiting verification</small></article><article><span>Expiring soon</span><strong>${expiringCount}</strong><small>Within 30 days</small></article></div>
+        <div class="resident-profile-layout"><div>${profileForm}</div><aside>${uploadForm}<section class="resident-document-list"><div class="resident-document-list-heading"><h3>${role === "resident" ? "Your documents" : "Resident documents"}</h3><p>${documents.length} stored record${documents.length === 1 ? "" : "s"}</p></div>${documentRows || `<div class="empty-state">No documents uploaded yet.</div>`}</section></aside></div>
+        ${notifications.length ? `<section class="resident-document-notifications"><h3>Document notifications</h3>${notifications.slice(0,8).map(n => `<article><strong>${escapeHtml(n.type.replace(/_/g," "))}</strong><p>${escapeHtml(n.message)}</p><small>${escapeHtml(new Date(n.createdAt).toLocaleString())}</small></article>`).join("")}</section>` : ""}
+      </section>`;
+      const select = moduleContent.querySelector("#residentProfileSelect");
+      select?.addEventListener("change", event => {
+        moduleContent.dataset.selectedResidentId = event.currentTarget.value;
+        renderResidentProfileDashboard(moduleContent);
+      });
+      moduleContent.querySelector("#residentProfileForm")?.addEventListener("submit", async event => {
+        event.preventDefault();
+        const form = event.currentTarget;
+        const body = Object.fromEntries(new FormData(form).entries());
+        try { await api(`/api/resident-profiles/${selectedId}`,{method:"PUT",body:JSON.stringify(body)}); showToast("Resident profile saved."); await renderResidentProfileDashboard(moduleContent); } catch(error) { showToast(error.message,"error"); }
+      });
+      moduleContent.querySelector("#residentDocumentUpload")?.addEventListener("submit", async event => {
+        event.preventDefault();
+        const form = event.currentTarget;
+        const file = form.elements.file.files[0];
+        if (!file || file.size > 5*1024*1024) { showToast("Choose a file no larger than 5 MB.","error"); return; }
+        const progress = moduleContent.querySelector(".resident-upload-progress");
+        progress.hidden = false;
+        progress.classList.add("active");
+        const base64 = await new Promise((resolve,reject) => { const reader=new FileReader(); reader.onload=()=>resolve(String(reader.result).split(",")[1]); reader.onerror=reject; reader.readAsDataURL(file); });
+        try { await api("/api/resident-documents",{method:"POST",body:JSON.stringify({ residentId:selectedId, stayId:profile.stayId, documentType:form.elements.documentType.value, title:form.elements.title.value, expiryDate:form.elements.expiryDate.value, fileName:file.name, mimeType:file.type, base64 })}); showToast("Document uploaded."); await renderResidentProfileDashboard(moduleContent); } catch(error) { showToast(error.message,"error"); } finally { progress.hidden=true; progress.classList.remove("active"); }
+      });
+      const fileInput = moduleContent.querySelector("#residentDocumentUpload input[type='file']");
+      fileInput?.addEventListener("change", event => {
+        const name = event.currentTarget.files[0]?.name;
+        const label = moduleContent.querySelector(".resident-file-name");
+        if (label) label.textContent = name || "No file selected";
+      });
+      moduleContent.querySelectorAll("[data-doc-delete]").forEach(button => button.addEventListener("click", async () => {
+        if (!confirm("Delete this document? This action is recorded in audit history.")) return;
+        try { await api(`/api/resident-documents/${button.dataset.docDelete}`,{method:"DELETE"}); showToast("Document deleted."); await renderResidentProfileDashboard(moduleContent); } catch(error) { showToast(error.message,"error"); }
+      }));
+      moduleContent.querySelectorAll("[data-doc-replace]").forEach(input => input.addEventListener("change", async event => {
+        const file = event.currentTarget.files[0];
+        if (!file || file.size > 5*1024*1024) { showToast("Choose a file no larger than 5 MB.","error"); return; }
+        const base64 = await new Promise((resolve,reject) => { const reader=new FileReader(); reader.onload=()=>resolve(String(reader.result).split(",")[1]); reader.onerror=reject; reader.readAsDataURL(file); });
+        const oldDocument = documents.find(d => d.id === event.currentTarget.dataset.docReplace);
+        try {
+          await api("/api/resident-documents",{method:"POST",body:JSON.stringify({ residentId:selectedId, stayId:profile.stayId, replaceDocumentId:oldDocument.id, documentType:oldDocument.documentType, title:oldDocument.title, expiryDate:oldDocument.expiryDate || "", fileName:file.name, mimeType:file.type, base64 })});
+          showToast("Document replaced."); await renderResidentProfileDashboard(moduleContent);
+        } catch(error) { showToast(error.message,"error"); }
+      }));
+      moduleContent.querySelectorAll("[data-doc-verify]").forEach(button => button.addEventListener("click", async () => {
+        const status = button.dataset.docStatus;
+        const reason = status === "rejected" ? prompt("Rejection reason") : "";
+        if (status === "rejected" && !reason) return;
+        try { await api(`/api/resident-documents/${button.dataset.docVerify}/verify`,{method:"PATCH",body:JSON.stringify({status,reason})}); showToast(`Document ${status}.`); await renderResidentProfileDashboard(moduleContent); } catch(error) { showToast(error.message,"error"); }
+      }));
+    } catch(error) {
+      moduleContent.innerHTML = `<section class="resident-profile-dashboard"><div class="error-state"><h3>Resident profile could not be loaded</h3><p>${escapeHtml(error.message)}</p><button class="button button-secondary" id="retryResidentProfile" type="button">Retry</button></div></section>`;
+      moduleContent.querySelector("#retryResidentProfile")?.addEventListener("click", () => renderResidentProfileDashboard(moduleContent));
+    }
+  }
+
+  async function renderVisitorDashboard(moduleContent) {
+    const role = state.user.role;
+    const filters = arguments[1] || {};
+    moduleContent.innerHTML = `<section class="visitor-dashboard"><div class="loading-state">Loading visitor records…</div></section>`;
+    try {
+      const params = new URLSearchParams();
+      if (filters.search) params.set("search", filters.search);
+      if (filters.propertyId) params.set("propertyId", filters.propertyId);
+      if (filters.date) params.set("date", filters.date);
+      if (filters.status) params.set("status", filters.status);
+      const [visitors, checkedInVisitors, activeStay, residentStays, blacklist, policyList, notifications] = await Promise.all([
+        api(`/api/visitors${params.size ? `?${params}` : ""}`),
+        api("/api/visitors?status=checked_in"),
+        role === "resident" ? api("/api/occupier/stay") : Promise.resolve(null),
+        role === "staff" ? api("/api/residents") : Promise.resolve([]),
+        role === "owner" ? api("/api/visitor-blacklist") : Promise.resolve([]),
+        role === "owner" ? Promise.all(state.properties.map(property => api(`/api/properties/${property.id}/visitor-policy`))) : Promise.resolve([]),
+        ["staff","resident"].includes(role) ? api("/api/visitor-notifications") : Promise.resolve([])
+      ]);
+      const policy = policyList[0] || null;
+      const policyPropertyOptions = state.properties.map(property => `<option value="${escapeHtml(property.id)}">${escapeHtml(property.name)}</option>`).join("");
+      const statusText = s => ({pending:"Pending",approved:"Approved",rejected:"Rejected",checked_in:"Checked in",checked_out:"Checked out"}[s] || s);
+      const isOverdue = v => {
+        if (v.status !== "checked_in") return false;
+        const due = new Date(`${v.visitDate}T${v.expectedTime}:00`).getTime() + v.validityMinutes * 60000;
+        return Date.now() > due;
+      };
+      const propertyOptions = role === "owner" ? state.properties : [...new Map(visitors.map(v => [v.propertyId, { id:v.propertyId, name:v.propertyName }])).values()];
+      const filterPropertyOptions = propertyOptions.map(p => {
+        const id = p.id || p.propertyId;
+        const name = p.name || p.property;
+        return `<option value="${escapeHtml(id)}" ${filters.propertyId === id ? "selected" : ""}>${escapeHtml(name)}</option>`;
+      }).join("");
+      const overdueCount = visitors.filter(isOverdue).length;
+      const pendingCount = visitors.filter(v => v.status === "pending").length;
+      const approvedCount = visitors.filter(v => v.status === "approved").length;
+      const checkedInCount = checkedInVisitors.length;
+      const summaryCards = [
+        ["Pending", pendingCount, "Awaiting review", "pending"],
+        ["Approved", approvedCount, "QR passes ready", "approved"],
+        ["Checked in", checkedInCount, "Currently on property", "checked_in"],
+        ["Overdue", overdueCount, "Needs check-out", "overdue"]
+      ].map(([label,value,note,tone]) => `<article class="visitor-summary-card tone-${tone}"><span>${label}</span><strong>${value}</strong><small>${note}</small></article>`).join("");
+      const rows = visitors.map(v => `<article class="visitor-row ${isOverdue(v) ? "visitor-overdue" : ""}">
+        <div class="visitor-row-main"><span class="visitor-avatar" aria-hidden="true">${escapeHtml((v.visitorName || "?").split(/\s+/).slice(0,2).map(p => p[0]).join("").toUpperCase())}</span><div><strong>${escapeHtml(v.visitorName)}</strong><small>${escapeHtml(v.phone)} · ${escapeHtml(v.propertyName)}</small></div></div>
+        <div class="visitor-row-detail"><span>Visiting</span><strong>${escapeHtml(v.residentName)} · Room ${escapeHtml(v.room)}</strong><small>${escapeHtml(validDateForDisplay(v.visitDate))} at ${escapeHtml(v.expectedTime)}</small></div>
+        <div class="visitor-row-status"><span class="status-pill ${escapeHtml(v.status)}">${escapeHtml(statusText(v.status))}</span>${isOverdue(v) ? `<span class="status-pill overdue">Overdue</span>` : ""}</div>
+        <div class="visitor-row-actions">${role === "owner" && v.status === "pending" ? `<button class="button button-primary" data-v-decision="${escapeHtml(v.id)}" data-v-status="approved">Approve</button><button class="button button-secondary" data-v-decision="${escapeHtml(v.id)}" data-v-status="rejected">Reject</button>` : ""}${role === "resident" && v.status === "approved" ? `<button class="button button-primary" data-v-pass="${escapeHtml(v.id)}">View QR pass</button>` : ""}${["owner","staff"].includes(role) ? `<button class="button button-secondary" data-v-audit="${escapeHtml(v.id)}">View audit</button>` : ""}</div>
+      </article>`).join("");
+      const checkedIn = checkedInVisitors;
+      const monitor = checkedIn.length ? `<section class="visitor-monitor"><div class="visitor-panel-heading"><div><span class="visitor-panel-icon">${iconMarkup("users",16)}</span><div><h3>Currently checked in</h3><p>${checkedIn.length} visitor${checkedIn.length === 1 ? "" : "s"} on property now</p></div></div></div>${checkedIn.map(v => `<article class="${isOverdue(v) ? "visitor-overdue" : ""}"><div><strong>${escapeHtml(v.visitorName)}</strong><small>${escapeHtml(v.residentName)} · Room ${escapeHtml(v.room)} · ${escapeHtml(v.propertyName)}</small><small>Checked in ${escapeHtml(v.checkedInAt ? new Date(v.checkedInAt).toLocaleString() : "")}</small></div>${isOverdue(v) ? `<span class="status-pill overdue">Overdue</span>` : `<span class="status-pill checked_in">Present</span>`}</article>`).join("")}</section>` : "";
+      const notificationPanel = ["staff","resident"].includes(role) ? `<section class="visitor-notifications"><div class="visitor-panel-heading"><div><span class="visitor-panel-icon">${iconMarkup("bell",16)}</span><div><h3>Recent activity</h3><p>Visitor updates for your account</p></div></div></div>${notifications.length ? notifications.slice(0,6).map(n => `<article><span class="notification-dot"></span><div><strong>${escapeHtml(n.type.replace(/_/g," "))}</strong><p>${escapeHtml(n.message)}</p><small>${escapeHtml(new Date(n.createdAt).toLocaleString())}</small></div></article>`).join("") : `<p class="empty-inline">No visitor notifications.</p>`}</section>` : "";
+      let registration = "";
+      if (role === "resident" && activeStay.hasActiveStay) {
+        registration = `<details class="visitor-action-panel" open><summary><span class="visitor-panel-icon">${iconMarkup("plus",17)}</span><span><strong>Pre-register a visitor</strong><small>Send a request for owner approval before arrival</small></span><span class="visitor-summary-chevron">${iconMarkup("chevron-down",16)}</span></summary><form id="visitorRegisterForm" class="visitor-form"><input type="hidden" name="stayId" value="${escapeHtml(activeStay.id)}"><div><label>Visitor name<input name="visitorName" required maxlength="100"></label><label>Phone<input name="phone" required maxlength="30"></label><label>Photo ID type<input name="photoIdType" maxlength="60"></label><label>Photo ID number<input name="photoIdNumber" maxlength="100"></label><label>Vehicle details<input name="vehicleDetails" maxlength="100"></label><label>Visit purpose<textarea name="purpose" required maxlength="500"></textarea></label><label>Visit date<input name="visitDate" type="date" required></label><label>Expected time<input name="expectedTime" type="time" required></label></div><button class="button button-primary" type="submit">Submit visitor request</button></form></details>`;
+      } else if (role === "staff") {
+        registration = `<details class="visitor-action-panel"><summary><span class="visitor-panel-icon">${iconMarkup("plus",17)}</span><span><strong>Register walk-in visitor</strong><small>Link a visitor to a resident stay and room</small></span><span class="visitor-summary-chevron">${iconMarkup("chevron-down",16)}</span></summary><form id="visitorRegisterForm" class="visitor-form"><label>Resident / stay<select name="stayId" required>${residentStays.map(s => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.resident)} · ${escapeHtml(s.property)} · Room ${escapeHtml(s.room)}</option>`).join("")}</select></label><div><label>Visitor name<input name="visitorName" required maxlength="100"></label><label>Phone<input name="phone" required maxlength="30"></label><label>Photo ID type<input name="photoIdType" maxlength="60"></label><label>Photo ID number<input name="photoIdNumber" maxlength="100"></label><label>Vehicle details<input name="vehicleDetails" maxlength="100"></label><label>Visit purpose<textarea name="purpose" required maxlength="500"></textarea></label><label>Visit date<input name="visitDate" type="date" required></label><label>Expected time<input name="expectedTime" type="time" required></label></div><button class="button button-primary" type="submit">Register walk-in</button></form></details>`;
+      }
+      const scanner = role === "staff" ? `<section class="visitor-scanner"><div class="visitor-panel-heading"><div><span class="visitor-panel-icon">${iconMarkup("camera",16)}</span><div><h3>QR pass verification</h3><p>Scan a pass or paste its payload to verify access</p></div></div></div><div class="visitor-camera"><video id="visitorQrVideo" autoplay muted playsinline hidden></video><button class="button button-secondary" id="startVisitorCamera" type="button">${iconMarkup("camera",15)} Start camera scan</button><small id="visitorCameraStatus">Camera scanning uses BarcodeDetector when available; manual entry always works.</small></div><label>QR payload or token<input id="visitorPassPayload" placeholder='{"token":"..."}'></label><button class="button button-primary" id="verifyVisitorPass" type="button">${iconMarkup("shield",15)} Verify pass</button><div id="visitorVerification"></div></section>` : "";
+      const tools = role === "owner" ? `<details class="visitor-action-panel visitor-owner-tools" open><summary><span class="visitor-panel-icon">${iconMarkup("settings",17)}</span><span><strong>Visitor policy & blacklist</strong><small>Configure property access rules and manage blocked visitors</small></span><span class="visitor-summary-chevron">${iconMarkup("chevron-down",16)}</span></summary><div class="visitor-owner-tools-content">
+        <div class="visitor-settings-toolbar"><div><span class="visitor-settings-label">Property rules</span><strong>Choose a property to configure</strong><small>Policies are saved independently for each PG.</small></div><label>Property<select id="visitorPolicyProperty">${policyPropertyOptions}</select></label></div>
+        <div class="visitor-settings-grid">
+          <section class="visitor-policy-card"><div class="visitor-settings-card-heading"><span>${iconMarkup("shield",18)}</span><div><h3>Visitor policy</h3><p>Set when visitors may arrive and how long they may stay.</p></div></div><form id="visitorPolicyForm">
+            <div class="visitor-time-grid"><label>Visiting start<input name="visitingStart" type="time" value="${policy?.visitingStart || "08:00"}"></label><label>Visiting end<input name="visitingEnd" type="time" value="${policy?.visitingEnd || "20:00"}"></label></div>
+            <label>Maximum visit duration<span class="visitor-field-unit"><input name="maxDurationMinutes" type="number" min="30" max="1440" value="${policy?.maxDurationMinutes || 180}"><small>minutes</small></span></label>
+            <div class="visitor-toggle-grid"><label class="visitor-toggle-card"><input name="requirePhotoId" type="checkbox" ${policy?.requirePhotoId ? "checked" : ""}><span><strong>Require photo ID</strong><small>Ask visitors to provide an ID at registration.</small></span></label><label class="visitor-toggle-card"><input name="allowWalkIn" type="checkbox" ${policy?.allowWalkIn ? "checked" : ""}><span><strong>Allow walk-in visitors</strong><small>Let staff register visitors without pre-approval.</small></span></label></div>
+            <div class="visitor-policy-actions"><span>Changes apply to the selected property.</span><button class="button button-primary" type="submit">${iconMarkup("check",15)} Save policy</button></div>
+          </form></section>
+          <section class="visitor-blacklist-card"><div class="visitor-settings-card-heading"><span>${iconMarkup("shield",18)}</span><div><h3>Visitor blacklist</h3><p>Block a visitor by phone number from new approvals.</p></div></div><form id="visitorBlacklistForm" class="visitor-blacklist-form"><div class="visitor-blacklist-identity"><label>Name<input name="visitorName" required maxlength="100" placeholder="Visitor name"></label><label>Phone<input name="phone" required maxlength="30" placeholder="Phone number"></label></div><label class="visitor-blacklist-reason">Reason<textarea name="reason" required maxlength="500" placeholder="Why should this visitor be blocked?"></textarea></label><div class="visitor-blacklist-actions"><span>Blacklisting blocks new registrations and approvals for this phone number.</span><button class="button button-secondary" type="submit">${iconMarkup("plus",15)} Blacklist visitor</button></div></form><div class="visitor-blacklist-list">${blacklist.map(b => `<article><span class="visitor-blacklist-avatar">${escapeHtml((b.visitorName || "?").slice(0,1).toUpperCase())}</span><div><strong>${escapeHtml(b.visitorName)}</strong><small>${escapeHtml(b.phone)} · ${escapeHtml(b.reason)}</small></div></article>`).join("") || `<div class="visitor-blacklist-empty"><span>${iconMarkup("shield",18)}</span><strong>No blacklisted visitors</strong><small>Blocked visitors will appear here.</small></div>`}</div></section>
+        </div>
+      </div></details>` : "";
+      const filtersMarkup = `<form id="visitorFilters" class="visitor-filters"><label>Search<input name="search" value="${escapeHtml(filters.search || "")}" placeholder="Name, phone, resident, room or property"></label><label>Property<select name="propertyId"><option value="">All properties</option>${filterPropertyOptions}</select></label><label>Date<input name="date" type="date" value="${escapeHtml(filters.date || "")}"></label><label>Status<select name="status"><option value="">All statuses</option>${["pending","approved","rejected","checked_in","checked_out"].map(s => `<option value="${s}" ${filters.status === s ? "selected" : ""}>${statusText(s)}</option>`).join("")}</select></label><button class="button button-secondary" type="submit">Apply filters</button></form>`;
+      const roleTitle = role === "owner" ? "Visitor control room" : role === "resident" ? "Your visitor requests" : "Visitor check-in desk";
+      const roleSubtitle = role === "owner" ? "Review requests, approve arrivals, monitor present visitors and keep access rules current." : role === "resident" ? "Pre-register guests, track approvals and open your approved QR pass." : "Register walk-in visitors, verify QR passes and manage check-in/check-out.";
+      moduleContent.innerHTML = `<section class="visitor-dashboard">
+        <div class="visitor-heading"><div><p class="eyebrow">VISITOR MANAGEMENT</p><h2>${roleTitle}</h2><p>${roleSubtitle}</p></div><span class="visitor-heading-icon">${iconMarkup("users",24)}</span></div>
+        <div class="visitor-summary-grid">${summaryCards}</div>
+        <div class="visitor-primary-grid">${registration}${scanner}${tools}</div>
+        <div class="visitor-context-grid">${monitor}${notificationPanel}</div>
+        ${filtersMarkup}
+        <section class="visitor-list"><div class="visitor-list-heading"><div><h3>${role === "resident" ? "Visitor history" : "Visitor requests"}</h3><p>${visitors.length} record${visitors.length === 1 ? "" : "s"} in this view</p></div></div>${rows || `<div class="empty-state">No visitor records match this view.</div>`}</section>
+        <div id="visitorAuditList" class="visitor-audit-list"></div><div id="visitorQrPass"></div>
+      </section>`;
+    } catch (error) {
+      moduleContent.innerHTML = `<section class="visitor-dashboard"><div class="error-state"><h3>Visitor data could not be loaded</h3><p>${escapeHtml(error.message)}</p><button class="button button-secondary" id="retryVisitorLoad" type="button">Retry</button></div></section>`;
+      moduleContent.querySelector("#retryVisitorLoad")?.addEventListener("click", () => renderVisitorDashboard(moduleContent));
+      return;
+    }
+    moduleContent.querySelector("#visitorFilters")?.addEventListener("submit", event => {
+      event.preventDefault();
+      const values = Object.fromEntries(new FormData(event.currentTarget).entries());
+      renderVisitorDashboard(moduleContent, values);
+    });
+    moduleContent.querySelector("#visitorRegisterForm")?.addEventListener("submit", async event => {
+      event.preventDefault();
+      try { await api("/api/visitors",{method:"POST",body:JSON.stringify(Object.fromEntries(new FormData(event.currentTarget).entries()))}); showToast("Visitor request submitted."); await renderVisitorDashboard(moduleContent); } catch(error) { showToast(error.message,"error"); }
+    });
+    moduleContent.querySelectorAll("[data-v-decision]").forEach(button => button.addEventListener("click", async () => {
+      const decision = button.dataset.vStatus;
+      const reason = decision === "rejected" ? prompt("Rejection reason") : "";
+      if (decision === "rejected" && !reason) return;
+      try { await api(`/api/visitors/${button.dataset.vDecision}/decision`,{method:"PATCH",body:JSON.stringify({decision,reason})}); showToast(`Visitor ${decision}.`); await renderVisitorDashboard(moduleContent); } catch(error) { showToast(error.message,"error"); }
+    }));
+    moduleContent.querySelectorAll("[data-v-pass]").forEach(button => button.addEventListener("click", async () => {
+      try { const result = await api(`/api/visitors/${button.dataset.vPass}/pass`); moduleContent.querySelector("#visitorQrPass").innerHTML = `<article class="visitor-pass"><h3>Approved visitor pass</h3><img src="${result.qrDataUrl}" alt="Visitor QR pass"><p>${escapeHtml(result.visitor.visitorName)} · ${escapeHtml(result.visitor.visitDate)} ${escapeHtml(result.visitor.expectedTime)}</p></article>`; } catch(error) { showToast(error.message,"error"); }
+    }));
+    const verifyPayload = async payload => {
+      const output = moduleContent.querySelector("#visitorVerification");
+      output.innerHTML = `<p>Verifying pass…</p>`;
+      try {
+        const v = await api("/api/visitors/verify",{method:"POST",body:JSON.stringify({payload})});
+        const action = v.status === "approved" ? "check-in" : v.status === "checked_in" ? "check-out" : "";
+        output.innerHTML = `<p><strong>${escapeHtml(v.visitorName)}</strong> · ${escapeHtml(v.residentName)} · Room ${escapeHtml(v.room)} · ${escapeHtml(v.status)}</p>${action ? `<button class="button button-primary" data-entry="${action}" data-id="${escapeHtml(v.id)}">${action === "check-in" ? "Check in" : "Check out"}</button>` : ""}`;
+        output.querySelectorAll("[data-entry]").forEach(b => b.addEventListener("click", async () => {
+          try { await api(`/api/visitors/${b.dataset.id}/${b.dataset.entry}`,{method:"POST",body:JSON.stringify({payload})}); showToast("Visitor entry updated."); await renderVisitorDashboard(moduleContent); } catch(error) { output.innerHTML = `<p class="error-inline">${escapeHtml(error.message)}</p>`; }
+        }));
+      } catch(error) { output.innerHTML = `<p class="error-inline">${escapeHtml(error.message)}</p>`; }
+    };
+    moduleContent.querySelector("#verifyVisitorPass")?.addEventListener("click", () => verifyPayload(moduleContent.querySelector("#visitorPassPayload").value));
+    moduleContent.querySelector("#startVisitorCamera")?.addEventListener("click", async () => {
+      const video = moduleContent.querySelector("#visitorQrVideo");
+      const status = moduleContent.querySelector("#visitorCameraStatus");
+      if (!window.BarcodeDetector || !navigator.mediaDevices?.getUserMedia) {
+        status.textContent = "Camera detection is unavailable. Use manual QR payload or token.";
+        return;
+      }
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ video:{ facingMode:"environment" } });
+        video.srcObject = stream;
+        video.hidden = false;
+        status.textContent = "Camera active. Point at a visitor QR pass.";
+        const detector = new BarcodeDetector({ formats:["qr_code"] });
+        const scan = async () => {
+          if (!video.srcObject) return;
+          try {
+            const found = await detector.detect(video);
+            if (found[0]?.rawValue) {
+              moduleContent.querySelector("#visitorPassPayload").value = found[0].rawValue;
+              await verifyPayload(found[0].rawValue);
+              stream.getTracks().forEach(track => track.stop());
+              video.srcObject = null;
+              video.hidden = true;
+              status.textContent = "QR pass scanned.";
+              return;
+            }
+          } catch {}
+          requestAnimationFrame(scan);
+        };
+        scan();
+      } catch(error) { status.textContent = `Camera unavailable: ${error.message}. Use manual entry.`; }
+    });
+    moduleContent.querySelectorAll("[data-v-audit]").forEach(button => button.addEventListener("click", async () => {
+      const output = moduleContent.querySelector("#visitorAuditList");
+      output.innerHTML = `<p>Loading audit history…</p>`;
+      try {
+        const audit = await api(`/api/visitors/${button.dataset.vAudit}/audit`);
+        output.innerHTML = `<section class="visitor-audit"><h3>Complete visitor audit history</h3>${audit.length ? audit.map(a => `<article><strong>${escapeHtml(a.action)}</strong><small>${escapeHtml(a.actorRole)} · ${escapeHtml(validDateForDisplay(a.createdAt))}</small><p>${escapeHtml(a.details)}</p></article>`).join("") : `<p class="empty-inline">No audit history.</p>`}</section>`;
+      } catch(error) { output.innerHTML = `<p class="error-inline">${escapeHtml(error.message)}</p>`; }
+    }));
+    moduleContent.querySelector("#visitorPolicyForm")?.addEventListener("submit", async event => {
+      event.preventDefault();
+      const form = event.currentTarget;
+      const body = Object.fromEntries(new FormData(form).entries());
+      body.requirePhotoId = form.elements.requirePhotoId.checked;
+      body.allowWalkIn = form.elements.allowWalkIn.checked;
+      const propertyId = moduleContent.querySelector("#visitorPolicyProperty")?.value || state.properties[0]?.id;
+      try { await api(`/api/properties/${propertyId}/visitor-policy`,{method:"PUT",body:JSON.stringify(body)}); showToast("Visitor policy saved."); } catch(error) { showToast(error.message,"error"); }
+    });
+    moduleContent.querySelector("#visitorPolicyProperty")?.addEventListener("change", async event => {
+      const form = moduleContent.querySelector("#visitorPolicyForm");
+      if (!form) return;
+      try {
+        const nextPolicy = await api(`/api/properties/${event.currentTarget.value}/visitor-policy`);
+        form.elements.visitingStart.value = nextPolicy.visitingStart || "08:00";
+        form.elements.visitingEnd.value = nextPolicy.visitingEnd || "20:00";
+        form.elements.maxDurationMinutes.value = nextPolicy.maxDurationMinutes || 180;
+        form.elements.requirePhotoId.checked = Boolean(nextPolicy.requirePhotoId);
+        form.elements.allowWalkIn.checked = Boolean(nextPolicy.allowWalkIn);
+      } catch(error) { showToast(error.message,"error"); }
+    });
+    moduleContent.querySelector("#visitorBlacklistForm")?.addEventListener("submit", async event => {
+      event.preventDefault();
+      try { await api("/api/visitor-blacklist",{method:"POST",body:JSON.stringify(Object.fromEntries(new FormData(event.currentTarget).entries()))}); showToast("Visitor blacklisted."); await renderVisitorDashboard(moduleContent); } catch(error) { showToast(error.message,"error"); }
+    });
   }
   if (residentServicePages.includes(page)) return renderResidentServices(document.getElementById("moduleContent"), page);
   if (page === "Bookings & leads") return renderLeadsInbox(document.getElementById("moduleContent"));
@@ -3993,8 +4643,11 @@ function setPage(page, { historyMode = "push" } = {}) {
       url.searchParams.delete("q");
       url.searchParams.delete("city");
     }
+
+    url.hash = "";
     history[historyMode === "replace" ? "replaceState" : "pushState"]({ page }, "", `${url.pathname}${url.search}${url.hash}`);
   }
+
   document.querySelectorAll(".nav-link, .mobile-nav-link").forEach(button => {
     const current = button.dataset.page === page;
     button.classList.toggle("active", current);
@@ -4048,6 +4701,11 @@ function setPage(page, { historyMode = "push" } = {}) {
   setMobileNavigationOpen(false, { restoreFocus: document.getElementById("sidebar").classList.contains("open") });
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
+
+window.addEventListener("hashchange", () => {
+  if (!state.page) return;
+  renderModule(state.page);
+});
 
 function openLeadModal() {
   document.getElementById("leadModal").showModal();
@@ -4106,9 +4764,11 @@ function configureWorkspace() {
     hydrateLucideIcons(staffNavigation);
   }
   document.querySelectorAll(".nav-link, .mobile-nav-link").forEach(button => {
+    const sidebarRole = button.dataset.sidebarRole;
+    const roleMismatch = sidebarRole && sidebarRole !== role;
     const hidden = button.id === "residentServicesToggle"
       ? role !== "resident"
-      : !allowedPages.includes(button.dataset.page);
+      : roleMismatch || !allowedPages.includes(button.dataset.page);
     button.hidden = hidden;
     button.classList.toggle("hidden", hidden);
   });
@@ -4120,7 +4780,7 @@ function configureWorkspace() {
     admin: ["", "", "PLATFORM TOOLS"]
   }[role] || [];
   const navGroups = [
-    ["Overview", "Properties", "Residents", "Bookings & leads", "Payments", "Operations", "Mess menu", "Rates & notices"],
+    ["Overview", "Properties", "Residents", "Visitors", "Bookings & leads", "Payments", "Operations", "Mess menu", "Rates & notices"],
     ["Growth centre", "Analytics"],
     ["Find a PG", "Resident app", "Staff workspace", "Platform admin"]
   ];
@@ -4132,8 +4792,19 @@ function configureWorkspace() {
   datePicker.hidden = role !== "owner";
   datePicker.classList.toggle("hidden", role !== "owner");
   const notificationButton = document.querySelector(".notification-button");
-  notificationButton.hidden = role !== "owner";
-  notificationButton.classList.toggle("hidden", role !== "owner");
+  notificationButton?.addEventListener("click", async () => {
+    const dialog = document.getElementById("notificationDialog");
+    const list = document.getElementById("notificationDialogList");
+    dialog?.showModal();
+    if (!list) return;
+    list.innerHTML = `<div class="loading-state">Loading notifications…</div>`;
+    try {
+      const notifications = await api("/api/dashboard-notifications");
+      list.innerHTML = notifications.length ? notifications.map(n=>`<article class="notification-dialog-row"><span class="notification-source">${escapeHtml(n.source)}</span><div><strong>${escapeHtml(n.type.replace(/_/g," "))}</strong><p>${escapeHtml(n.message)}</p><small>${escapeHtml(new Date(n.createdAt).toLocaleString())}</small></div></article>`).join("") : `<div class="empty-state">No notifications for this dashboard.</div>`;
+    } catch(error) { list.innerHTML=`<div class="error-state"><p>${escapeHtml(error.message)}</p></div>`; }
+  });
+  notificationButton.hidden = role === "admin";
+  notificationButton.classList.toggle("hidden", role === "admin");
   const helpCard = document.querySelector(".help-card");
   helpCard.hidden = role !== "owner";
   helpCard.classList.toggle("hidden", role !== "owner");
@@ -4284,6 +4955,23 @@ function bindAppEvents() {
     if (!releaseSubmit) return;
     const payload = Object.fromEntries(new FormData(form).entries());
     payload.capacity = Number(payload.capacity);
+    const imageFile = form.elements.image?.files[0];
+    if (imageFile) {
+      if (imageFile.size > 5*1024*1024) {
+        showToast("Property image must be 5 MB or smaller.","error");
+        releaseSubmit();
+        return;
+      }
+      try {
+        payload.imageBase64 = await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(",")[1]);reader.onerror=reject;reader.readAsDataURL(imageFile);});
+      } catch(error) {
+        showToast("The property image could not be read.","error");
+        releaseSubmit();
+        return;
+      }
+      payload.imageMime = imageFile.type;
+      payload.imageName = imageFile.name;
+    }
     try {
       await api("/api/properties", { method: "POST", body: JSON.stringify(payload) });
       document.getElementById("createPropertyModal").close();
@@ -4359,12 +5047,28 @@ function bindAppEvents() {
       releaseSubmit();
     }
   });
-  document.getElementById("leadRows").addEventListener("click", async event => {
+  document.addEventListener("click", async event => {
     const button = event.target.closest("[data-lead-id]");
     if (!button) return;
-    const lead = state.leads.find(item => item.id === button.dataset.leadId);
-    if (!lead || lead.status === "Booking") {
-      showToast("Booking details are up to date.");
+    const lead = state.leads.find(item => String(item.id) === button.dataset.leadId);
+    if (!lead) return;
+    if (lead.status === "Booking") {
+      const initials = lead.name.trim().split(/\s+/).slice(0, 2).map(part => part[0]).join("").toUpperCase();
+      const details = [
+        ["phone", "Phone number", lead.phone],
+        ["building", "Property", lead.property],
+        ["bed", "Stay option", lead.rateId ? rateLabel({ id: lead.rateId }) : "Not specified"],
+        ["calendar", "Expected move-in", validDateForDisplay(lead.moveIn)],
+        ["external", "Enquiry source", lead.source]
+      ];
+      document.getElementById("leadDetailsContent").innerHTML = `
+        <div class="lead-details-hero">
+          <span class="lead-details-avatar">${escapeHtml(initials)}</span>
+          <div class="lead-details-identity"><strong>${escapeHtml(lead.name)}</strong><span>${escapeHtml(lead.property)}</span></div>
+          <span class="lead-details-status">${iconMarkup("check-circle", 14)} ${escapeHtml(lead.status)}</span>
+        </div>
+        <dl class="lead-details-list">${details.map(([icon, label, value]) => `<div><dt>${iconMarkup(icon, 15)} ${escapeHtml(label)}</dt><dd>${escapeHtml(value || "—")}</dd></div>`).join("")}</dl>`;
+      document.getElementById("leadDetailsDialog").showModal();
       return;
     }
     try {

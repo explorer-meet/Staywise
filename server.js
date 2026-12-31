@@ -1,10 +1,12 @@
 const http = require("node:http");
 const fs = require("node:fs");
 const path = require("node:path");
-const { randomBytes, randomUUID } = require("node:crypto");
+const { createHash, randomBytes, randomUUID } = require("node:crypto");
+const QRCode = require("qrcode");
 const database = require("./database");
 const auth = require("./auth");
 const { generatePaymentReceiptPdf } = require("./payment-receipt");
+const { generateElectricityBillPdf } = require("./electricity-bill-pdf");
 
 const PORT = Number(process.env.PORT) || 3000;
 const ROOT = __dirname;
@@ -68,8 +70,8 @@ function readBody(request) {
     let body = "";
     request.on("data", chunk => {
       body += chunk;
-      if (body.length > 64 * 1024) {
-        reject(Object.assign(new Error("Request body exceeds 64 KB."), { status: 413 }));
+      if (body.length > 6 * 1024 * 1024) {
+        reject(Object.assign(new Error("Request body exceeds 6 MB."), { status: 413 }));
         request.resume();
       }
     });
@@ -153,6 +155,19 @@ function validDate(value) {
   return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
 
+function hashVisitorToken(token) {
+  return createHash("sha256").update(token).digest("hex");
+}
+
+function visitorPassValidity(visitor) {
+  const start = new Date(`${visitor.visitDate}T${visitor.expectedTime}:00`);
+  const end = new Date(start.getTime() + visitor.validityMinutes * 60000);
+  const checkStart = new Date(start.getTime() - 30 * 60000);
+  const now = new Date();
+  const reason = now < checkStart ? "This pass is not yet valid." : now > end ? "This pass is expired." : null;
+  return { start, end, checkStart, now, valid: !reason, reason };
+}
+
 function validNotice(body, partial = false) {
   const fields = ["title", "body", "audience", "status"];
   if (partial && fields.every(field => body[field] === undefined)) return "At least one notice field is required.";
@@ -224,6 +239,14 @@ function requiredRole(method, pathname) {
   if (pathname.startsWith("/api/owner/")) return "owner";
   if (pathname.startsWith("/api/staff/")) return "staff";
   if (pathname === "/api/staff") return "owner";
+  if (pathname === "/api/residents") return null;
+  if (pathname === "/api/visitors" || pathname.startsWith("/api/visitors/") ||
+      pathname === "/api/visitor-notifications" || pathname === "/api/visitor-blacklist") return null;
+  if (pathname === "/api/resident-profiles" || pathname.startsWith("/api/resident-profiles/") ||
+      pathname === "/api/resident-documents" || pathname.startsWith("/api/resident-documents/") ||
+      pathname === "/api/resident-document-notifications") return null;
+  if (pathname === "/api/electricity" || pathname.startsWith("/api/electricity/")) return null;
+  if (pathname === "/api/dashboard-notifications") return null;
   if (pathname === "/api/stay-requests") return method === "POST" ? "resident" : "owner";
   if (pathname.startsWith("/api/stay-requests/")) return "owner";
   return "owner";
@@ -840,9 +863,9 @@ async function handleApi(request, response, url) {
   }
 
   if (user.role === "owner" && user.status === "pending_review") {
-    const draftPaths = pathname === "/api/dashboard" || pathname === "/api/properties" || pathname === "/api/amenities" ||
+    const draftPaths = pathname === "/api/dashboard" || pathname === "/api/dashboard-notifications" || pathname === "/api/properties" || pathname === "/api/amenities" ||
       /^\/api\/properties\/[a-z0-9-]+(?:\/(?:pricing|notices|rooms(?:\/[0-9a-f-]+\/beds)?))?$/i.test(pathname) ||
-      /^\/api\/properties\/[a-z0-9-]+\/mess-menus$/i.test(pathname) ||
+      /^\/api\/properties\/[a-z0-9-]+\/(?:mess-menus|meal-skips)$/i.test(pathname) ||
       /^\/api\/property-(?:rooms|beds)\/[0-9a-f-]+$/i.test(pathname) ||
       /^\/api\/notices\/[0-9a-f-]+$/i.test(pathname);
     if (!draftPaths) return sendJson(response, 403, { error: "Your owner account is awaiting platform review. You can prepare private PG drafts until approved." });
@@ -935,6 +958,745 @@ async function handleApi(request, response, url) {
       nextDueDate: stay.nextDueDate
     }));
     return sendJson(response, 200, residents);
+  }
+
+  if (method === "GET" && pathname === "/api/dashboard-notifications") {
+    const organizationId = user.role === "resident"
+      ? getProperty(data, data.stay?.propertyId)?.organizationId
+      : user.organizationId;
+    const [electricity, visitors, documents] = await Promise.all([
+      database.listElectricityNotifications({ userId:user.id, organizationId }),
+      database.listVisitorNotifications(user.id),
+      database.listResidentDocumentNotifications(user.id)
+    ]);
+    const notifications = [
+      ...electricity.map(item => ({ ...item, source:"Electricity" })),
+      ...visitors.map(item => ({ id:item.id, type:item.type, message:item.message, createdAt:item.createdAt, source:"Visitors" })),
+      ...documents.map(item => ({ id:item.id, type:item.type, message:item.message, createdAt:item.createdAt, source:"Documents" }))
+    ].sort((a,b)=>new Date(b.createdAt)-new Date(a.createdAt));
+    return sendJson(response,200,notifications);
+  }
+
+  if (pathname.startsWith("/api/electricity")) {
+    if (!["owner","staff","resident"].includes(user.role)) return sendJson(response,403,{error:"Electricity access is not available for this account."});
+    const residentElectricityRoute = user.role==="resident" && (
+      (method==="GET" && pathname=== "/api/electricity/bills") ||
+      (method==="GET" && pathname=== "/api/electricity/disputes") ||
+      (method==="GET" && pathname=== "/api/electricity/notifications") ||
+      (method==="POST" && /^\/api\/electricity\/bills\/[a-z0-9-]+\/dispute$/i.test(pathname)) ||
+      (method==="POST" && pathname=== "/api/electricity/disputes") ||
+      (method==="POST" && /^\/api\/electricity\/disputes\/[a-z0-9-]+\/responses$/i.test(pathname)) ||
+      (method==="GET" && /^\/api\/electricity\/bills\/[a-z0-9-]+\/(?:pdf|receipt\.pdf)$/i.test(pathname)) ||
+      (method==="GET" && /^\/api\/electricity\/disputes\/[a-z0-9-]+\/evidence\/[a-z0-9-]+$/i.test(pathname))
+    );
+    if(user.role==="resident"&&!residentElectricityRoute)return sendJson(response,403,{error:"This electricity action is not available to residents."});
+    const staffPropertyIds = user.role === "staff" ? data.staff.find(item => item.id === user.staffId && item.active)?.propertyIds || [] : [];
+    if(method==="GET"&&pathname=== "/api/electricity/notifications"){
+      const organizationId=user.role==="resident"?getProperty(data,data.stay?.propertyId)?.organizationId:user.organizationId;
+      return sendJson(response,200,await database.listElectricityNotifications({userId:user.id,organizationId}));
+    }
+    if(method==="GET"&&pathname=== "/api/electricity/disputes"){
+      const residentId=user.role==="resident"?user.residentId:"";
+      const staffId=user.role==="staff"?user.staffId:"";
+      const organizationId=user.role==="resident"?getProperty(data,data.stay?.propertyId)?.organizationId:user.organizationId;
+      return sendJson(response,200,await database.listElectricityDisputes({organizationId,residentId,staffId,status:cleanText(url.searchParams.get("status")||"",20),staffPropertyIds}));
+    }
+    if(method==="POST"&&pathname=== "/api/electricity/disputes"){
+      if(user.role!=="resident")return sendJson(response,403,{error:"Only residents can submit electricity disputes."});
+      const body=await readBody(request),billId=cleanText(body.billId,36),category=cleanText(body.category,40),description=cleanText(body.description,3000);
+      const categories=["incorrect_meter_reading","incorrect_tariff","wrong_consumption_calculation","incorrect_sharing","additional_charges"];
+      if(!billId||!categories.includes(category)||!description)return sendJson(response,400,{error:"Choose a dispute category and enter a detailed description."});
+      const organizationId=getProperty(data,data.stay?.propertyId)?.organizationId;
+      const accessible=await database.listElectricityBills({organizationId,residentId:user.residentId});
+      if(!accessible.some(b=>b.id===billId))return sendJson(response,403,{error:"Bill not found or outside your access."});
+      const evidence=[];
+      if(Array.isArray(body.evidence)){
+        for(const item of body.evidence.slice(0,5)){
+          const mime=cleanText(item.mime,100),name=cleanText(item.name,255),base64=typeof item.base64==="string"?item.base64:"";
+          if(!["application/pdf","image/jpeg","image/png"].includes(mime)||!name||!base64)continue;
+          const buffer=Buffer.from(base64,"base64");
+          if(!buffer.length||buffer.length>5*1024*1024)return sendJson(response,400,{error:"Evidence files must be 1 byte to 5 MB."});
+          const dir=path.join(__dirname,"uploads","electricity-disputes");await fs.promises.mkdir(dir,{recursive:true});
+          const storedName=`${randomUUID()}${path.extname(name).toLowerCase()||(".pdf")}`,storedPath=path.join(dir,storedName);
+          await fs.promises.writeFile(storedPath,buffer);
+          evidence.push({originalName:name,storedPath,mimeType:mime,fileSize:buffer.length});
+        }
+      }
+      const id=await database.createElectricityDispute({organizationId,billId,residentId:user.residentId,submittedBy:user.id,actorRole:user.role,category,description,evidence});
+      return sendJson(response,201,{id,message:"Dispute submitted."});
+    }
+    const disputeAssignMatch=pathname.match(/^\/api\/electricity\/disputes\/([a-z0-9-]+)\/assign$/i);
+    if(disputeAssignMatch&&method==="PATCH"){
+      if(user.role!=="owner")return sendJson(response,403,{error:"Only owners can assign disputes."});
+      const body=await readBody(request),staffId=cleanText(body.staffId,100);
+      if(!staffId)return sendJson(response,400,{error:"Choose a staff member."});
+      const member=data.staff.find(s=>s.id===staffId&&s.active);
+      if(!member)return sendJson(response,400,{error:"Staff member not found or inactive."});
+      const disputes=await database.listElectricityDisputes({organizationId:user.organizationId});
+      const dispute=disputes.find(d=>d.id===disputeAssignMatch[1]);
+      if(!dispute||!member.propertyIds.includes(dispute.propertyId))return sendJson(response,403,{error:"Dispute not found or staff is outside the property access."});
+      await database.assignElectricityDispute({organizationId:user.organizationId,disputeId:disputeAssignMatch[1],staffId,assignedBy:user.id,actorRole:user.role});
+      return sendJson(response,200,{message:"Dispute assigned."});
+    }
+    const disputeResponseMatch=pathname.match(/^\/api\/electricity\/disputes\/([a-z0-9-]+)\/responses$/i);
+    if(disputeResponseMatch&&method==="POST"){
+      const body=await readBody(request),comment=cleanText(body.comment,3000);
+      if(!comment)return sendJson(response,400,{error:"Enter a response comment."});
+      const organizationId=user.role==="resident"?getProperty(data,data.stay?.propertyId)?.organizationId:user.organizationId;
+      const disputes=await database.listElectricityDisputes({organizationId,residentId:user.role==="resident"?user.residentId:"",staffId:user.role==="staff"?user.staffId:"",staffPropertyIds});
+      const dispute=disputes.find(d=>d.id===disputeResponseMatch[1]);
+      if(!dispute)return sendJson(response,403,{error:"Dispute not found or outside your access."});
+      await database.respondElectricityDispute({organizationId:user.organizationId,disputeId:dispute.id,responderUserId:user.id,actorRole:user.role,comment});
+      return sendJson(response,200,{message:"Response added."});
+    }
+    const disputeResolveMatch=pathname.match(/^\/api\/electricity\/disputes\/([a-z0-9-]+)\/resolve$/i);
+    if(disputeResolveMatch&&method==="PATCH"){
+      if(!["owner","staff"].includes(user.role))return sendJson(response,403,{error:"Only owners and authorized staff can resolve disputes."});
+      const body=await readBody(request),status=cleanText(body.status,20),reason=cleanText(body.reason,3000),revisedAmount=Number(body.revisedAmount);
+      if(!["approved","rejected","partially_approved"].includes(status)||!reason)return sendJson(response,400,{error:"Choose a valid outcome and enter a resolution reason."});
+      if(status!=="rejected"&&(!Number.isFinite(revisedAmount)||revisedAmount<0))return sendJson(response,400,{error:"Enter a valid revised bill amount."});
+      const disputes=await database.listElectricityDisputes({organizationId:user.organizationId,staffId:user.role==="staff"?user.staffId:"",staffPropertyIds});
+      const dispute=disputes.find(d=>d.id===disputeResolveMatch[1]);
+      if(!dispute)return sendJson(response,403,{error:"Dispute not found or outside your access."});
+      const result=await database.resolveElectricityDispute({organizationId:user.organizationId,disputeId:dispute.id,status,reason,revisedAmount:status==="rejected"?null:revisedAmount,reviewedBy:user.id,actorRole:user.role});
+      return sendJson(response,200,{...result,message:`Dispute ${status}.`});
+    }
+    const evidenceMatch=pathname.match(/^\/api\/electricity\/disputes\/([a-z0-9-]+)\/evidence\/([a-z0-9-]+)$/i);
+    if(evidenceMatch&&method==="GET"){
+      const organizationId=user.role==="resident"?getProperty(data,data.stay?.propertyId)?.organizationId:user.organizationId;
+      const disputes=await database.listElectricityDisputes({organizationId,residentId:user.role==="resident"?user.residentId:"",staffId:user.role==="staff"?user.staffId:"",staffPropertyIds});
+      const dispute=disputes.find(d=>d.id===evidenceMatch[1]),evidence=dispute?.evidence.find(e=>e.id===evidenceMatch[2]);
+      if(!evidence)return sendJson(response,403,{error:"Evidence not found or outside your access."});
+      response.writeHead(200,{"Content-Type":evidence.mimeType,"Content-Disposition":`inline; filename="${evidence.originalName.replace(/["\r\n]/g,"_")}"`,"Cache-Control":"private, no-store"});
+      return response.end(await fs.promises.readFile(evidence.storedPath));
+    }
+    const billPdfMatch=pathname.match(/^\/api\/electricity\/bills\/([a-z0-9-]+)\/(pdf|receipt\.pdf)$/i);
+    if(billPdfMatch&&method==="GET"){
+      const organizationId=user.role==="resident"?getProperty(data,data.stay?.propertyId)?.organizationId:user.organizationId;
+      const residentId=user.role==="resident"?user.residentId:"";
+      const bills=await database.listElectricityBills({organizationId,residentId,staffPropertyIds});
+      const bill=bills.find(b=>b.id===billPdfMatch[1]);
+      if(!bill)return sendJson(response,403,{error:"Bill not found or outside your access."});
+      const receipt=billPdfMatch[2]==="receipt.pdf";
+      if(receipt&&bill.billStatus!=="paid")return sendJson(response,400,{error:"A payment receipt is available only for paid bills."});
+      const pdf=generateElectricityBillPdf(bill,receipt),filename=receipt?`receipt-${bill.id}.pdf`:`electricity-bill-${bill.id}.pdf`;
+      response.writeHead(200,{"Content-Type":"application/pdf","Content-Disposition":`attachment; filename="${filename}"`,"Content-Length":pdf.length,"Cache-Control":"private, no-store"});
+      return response.end(pdf);
+    }
+    if (method==="GET" && pathname===("/api/electricity/rooms")) {
+      const propertyIds = user.role==="staff" ? staffPropertyIds : data.properties.map(p=>p.id);
+      const rooms = [];
+      for (const propertyId of propertyIds) {
+        const propertyRooms = await database.listOwnerPropertyRooms(propertyId,user.organizationId);
+        rooms.push(...propertyRooms.map(room=>({ id:room.id,name:room.name,propertyId })));
+      }
+      return sendJson(response,200,rooms);
+    }
+    if (method === "GET" && pathname === "/api/electricity/meters") {
+      return sendJson(response,200,await database.listElectricityMeters({ organizationId:user.organizationId,propertyId:cleanText(url.searchParams.get("propertyId") || "",100),roomId:cleanText(url.searchParams.get("roomId") || "",36),status:cleanText(url.searchParams.get("status") || "",20),meterType:cleanText(url.searchParams.get("meterType") || "",20),staffPropertyIds }));
+    }
+    if (method === "POST" && pathname === "/api/electricity/meters") {
+      const body = await readBody(request);
+      const property = getProperty(data,cleanText(body.propertyId,100));
+      if (!property || (user.role === "staff" && !staffPropertyIds.includes(property.id))) return sendJson(response,403,{error:"Property not found or outside your assigned access."});
+      const meterName=cleanText(body.meterName,100),serialNumber=cleanText(body.serialNumber,100),meterType=cleanText(body.meterType,20),installationDate=cleanText(body.installationDate,10);
+      const status=cleanText(body.status,20)||"active";
+      const initialReading=Number(body.initialReading),meterFactor=Number(body.meterFactor);
+      if (!meterName || !serialNumber || !["individual","shared","common"].includes(meterType) || !["active","inactive","retired"].includes(status) || !validDate(installationDate) || !Number.isFinite(initialReading) || initialReading<0 || !Number.isFinite(meterFactor) || meterFactor<=0) return sendJson(response,400,{error:"Enter valid meter details, date, status, reading and factor."});
+      const roomId=cleanText(body.roomId,36)||null;
+      const rooms=await database.listOwnerPropertyRooms(property.id,user.organizationId);
+      if (roomId&&!rooms.some(room=>room.id===roomId)) return sendJson(response,400,{error:"Choose a valid room for this property."});
+      if (meterType==="individual"&&!roomId) return sendJson(response,400,{error:"Individual meters require a room."});
+      if (meterType==="common"&&roomId) return sendJson(response,400,{error:"Common-area meters must not be assigned to a room."});
+      const id=await database.createElectricityMeter({organizationId:user.organizationId,propertyId:property.id,roomId,meterName,serialNumber,meterType,status,installationDate,initialReading,meterFactor,createdBy:user.id,actorRole:user.role});
+      return sendJson(response,201,{id,message:"Meter configured."});
+    }
+    const readingMatch=pathname.match(/^\/api\/electricity\/meters\/([a-z0-9-]+)\/readings$/i);
+    if (readingMatch && method==="POST") {
+      const body=await readBody(request),readingDate=cleanText(body.readingDate,10),currentReading=Number(body.currentReading),meterFactor=Number(body.meterFactor);
+      const meter=(await database.listElectricityMeters({organizationId:user.organizationId,staffPropertyIds})).find(item=>item.id===readingMatch[1]);
+      if (!meter || (user.role==="staff"&&!staffPropertyIds.includes(meter.propertyId))) return sendJson(response,403,{error:"Meter not found or outside your assigned access."});
+      if (!validDate(readingDate)||!Number.isFinite(currentReading)||currentReading<0||!Number.isFinite(meterFactor)||meterFactor<=0) return sendJson(response,400,{error:"Enter a valid reading date, reading and factor."});
+      if (readingDate > new Date().toISOString().slice(0,10)) return sendJson(response,400,{error:"Future-dated readings are not allowed."});
+      const existing=await database.listElectricityReadings(readingMatch[1]);
+      if (existing.some(r=>r.readingDate===readingDate)) return sendJson(response,409,{error:"A reading already exists for this meter and date."});
+      const previous=Number(meter.currentReading),lower=currentReading<previous;
+      const recent=existing.slice(0,5),average=recent.length?recent.reduce((sum,r)=>sum+r.consumption,0)/recent.length:0;
+      const consumption=lower?0:(currentReading-previous)*meterFactor;
+      const suspicious=(lower||consumption>Math.max(50,average*3))&&!body.verificationConfirmed;
+      if (suspicious) return sendJson(response,409,{error:lower?"This reading is lower than the previous reading. Confirm verification to save it.":"This reading has unusually high consumption. Confirm verification to save it.",suspicious:true});
+      let proofPath=null,proofMime=null,proofOriginalName=null;
+      if (typeof body.proofBase64==="string" && body.proofBase64) {
+        const proofMimeType=cleanText(body.proofMime,100);
+        if (!["application/pdf","image/jpeg","image/png"].includes(proofMimeType)) return sendJson(response,400,{error:"Reading proof must be PDF, JPEG or PNG."});
+        const proofBuffer=Buffer.from(body.proofBase64,"base64");
+        if (!proofBuffer.length||proofBuffer.length>5*1024*1024) return sendJson(response,400,{error:"Reading proof must be between 1 byte and 5 MB."});
+        const uploadDir=path.join(__dirname,"uploads","electricity-readings");
+        await fs.promises.mkdir(uploadDir,{recursive:true});
+        const originalName=cleanText(body.proofName,255)||"meter-proof";
+        const storedName=`${randomUUID()}${path.extname(originalName).toLowerCase()||(".pdf")}`;
+        proofPath=path.join(uploadDir,storedName);proofMime=proofMimeType;proofOriginalName=originalName;
+        await fs.promises.writeFile(proofPath,proofBuffer);
+      }
+      const abnormalReason=lower?"Lower than previous reading":consumption>Math.max(50,average*3)?"Unusually high consumption":"";
+      const result=await database.createElectricityReading({meterId:readingMatch[1],organizationId:user.organizationId,currentReading,meterFactor,readingDate,recordedBy:user.id,actorRole:user.role,verificationConfirmed:Boolean(body.verificationConfirmed),proofPath,proofMime,proofOriginalName,verificationStatus:abnormalReason?(body.verificationConfirmed?"verified":"suspicious"):"pending",suspicious:Boolean(abnormalReason),abnormalReason});
+      return sendJson(response,201,result);
+    }
+    const replaceMatch=pathname.match(/^\/api\/electricity\/meters\/([a-z0-9-]+)\/replace$/i);
+    if (replaceMatch && method==="POST") {
+      const body=await readBody(request),meterName=cleanText(body.meterName,100),serialNumber=cleanText(body.serialNumber,100),effectiveDate=cleanText(body.effectiveDate,10),initialReading=Number(body.initialReading),meterFactor=Number(body.meterFactor);
+      const meter=(await database.listElectricityMeters({organizationId:user.organizationId,staffPropertyIds})).find(item=>item.id===replaceMatch[1]);
+      if (!meter || (user.role==="staff"&&!staffPropertyIds.includes(meter.propertyId))) return sendJson(response,403,{error:"Meter not found or outside your assigned access."});
+      if (!meterName||!serialNumber||!validDate(effectiveDate)||!Number.isFinite(initialReading)||initialReading<0||!Number.isFinite(meterFactor)||meterFactor<=0) return sendJson(response,400,{error:"Enter valid replacement meter details."});
+      const id=await database.replaceElectricityMeter({oldMeterId:replaceMatch[1],organizationId:user.organizationId,meterName,serialNumber,effectiveDate,initialReading,meterFactor,createdBy:user.id,actorRole:user.role});
+      return sendJson(response,201,{id,message:"Meter replaced."});
+    }
+    if (method==="GET" && pathname===("/api/electricity/tariffs")) {
+      const tariffs=await database.listElectricityTariffs(user.organizationId,cleanText(url.searchParams.get("propertyId")||"",100));
+      return sendJson(response,200,user.role==="staff"?tariffs.filter(t=>staffPropertyIds.includes(t.propertyId)):tariffs);
+    }
+    const statusMatch=pathname.match(/^\/api\/electricity\/meters\/([a-z0-9-]+)\/status$/i);
+    if (statusMatch && method==="PATCH") {
+      const body=await readBody(request),status=cleanText(body.status,20),effectiveDate=cleanText(body.effectiveDate,10);
+      if (!["active","inactive","retired"].includes(status)||!validDate(effectiveDate)) return sendJson(response,400,{error:"Choose a valid meter status and effective date."});
+      const meter=(await database.listElectricityMeters({organizationId:user.organizationId,staffPropertyIds})).find(item=>item.id===statusMatch[1]);
+      if (!meter || (user.role==="staff"&&!staffPropertyIds.includes(meter.propertyId))) return sendJson(response,403,{error:"Meter not found or outside your assigned access."});
+      await database.updateElectricityMeterStatus({meterId:statusMatch[1],organizationId:user.organizationId,status,effectiveDate,actorUserId:user.id,actorRole:user.role});
+      return sendJson(response,200,{status,message:"Meter status updated."});
+    }
+    if (method==="GET" && pathname===("/api/electricity/audit")) {
+      const meterId=cleanText(url.searchParams.get("meterId")||"",36);
+      if (meterId) {
+        const meter=(await database.listElectricityMeters({organizationId:user.organizationId,staffPropertyIds})).find(item=>item.id===meterId);
+        if (!meter || (user.role==="staff"&&!staffPropertyIds.includes(meter.propertyId))) return sendJson(response,403,{error:"Meter not found or outside your assigned access."});
+      }
+      return sendJson(response,200,await database.listElectricityAudit(meterId,user.organizationId));
+    }
+    if (method==="POST" && pathname===("/api/electricity/tariffs")) {
+      const body=await readBody(request),property=getProperty(data,cleanText(body.propertyId,100)),tariffName=cleanText(body.tariffName,100),tariffType=cleanText(body.tariffType,10),effectiveFrom=cleanText(body.effectiveFrom,10),flatRate=Number(body.flatRate),fixedCharge=Number(body.fixedCharge),additionalCharge=Number(body.additionalCharge),slabs=Array.isArray(body.slabs)?body.slabs:[];
+      if (!property||(user.role==="staff"&&!staffPropertyIds.includes(property.id))) return sendJson(response,403,{error:"Property not found or outside your assigned access."});
+      if (!tariffName||!["flat","slab"].includes(tariffType)||!validDate(effectiveFrom)||!Number.isFinite(flatRate)||flatRate<0||!Number.isFinite(fixedCharge)||fixedCharge<0||!Number.isFinite(additionalCharge)||additionalCharge<0||(tariffType==="slab"&&(!slabs.length||slabs.some(s=>!Number.isFinite(Number(s.from))||!Number.isFinite(Number(s.rate))||Number(s.rate)<0)))) return sendJson(response,400,{error:"Enter valid tariff details and slab rates."});
+      const id=await database.createElectricityTariff({organizationId:user.organizationId,propertyId:property.id,tariffName,tariffType,effectiveFrom,effectiveTo:cleanText(body.effectiveTo,10)||null,flatRate,fixedCharge,additionalCharge,slabs:slabs.map(s=>({from:Number(s.from),to:s.to===""||s.to==null?null:Number(s.to),rate:Number(s.rate)})),createdBy:user.id,actorRole:user.role});
+      return sendJson(response,201,{id,message:"Tariff configured."});
+    }
+    if (method==="POST" && pathname===("/api/electricity/allocations")) {
+      const body=await readBody(request),allocationType=cleanText(body.allocationType,20),effectiveFrom=cleanText(body.effectiveFrom,10);
+      const meter=(await database.listElectricityMeters({organizationId:user.organizationId,staffPropertyIds})).find(item=>item.id===cleanText(body.meterId,36));
+      if (!meter || (user.role==="staff"&&!staffPropertyIds.includes(meter.propertyId))) return sendJson(response,403,{error:"Meter not found or outside your assigned access."});
+      if (!["individual","equal","percentage","custom"].includes(allocationType)||!validDate(effectiveFrom)) return sendJson(response,400,{error:"Choose a valid allocation type and effective date."});
+      const id=await database.createElectricityAllocation({meterId:cleanText(body.meterId,36),stayId:cleanText(body.stayId,100),residentId:cleanText(body.residentId,100),allocationType,percentage:Number(body.percentage)||null,customAmount:Number(body.customAmount)||null,effectiveFrom,effectiveTo:cleanText(body.effectiveTo,10)||null,createdBy:user.id});
+      return sendJson(response,201,{id,message:"Sharing rule saved."});
+    }
+    if (method==="GET" && pathname===("/api/electricity/readings")) {
+      const meterId=cleanText(url.searchParams.get("meterId")||"",36);
+      const meter=(await database.listElectricityMeters({organizationId:user.organizationId,staffPropertyIds})).find(item=>item.id===meterId);
+      if (!meter || (user.role==="staff"&&!staffPropertyIds.includes(meter.propertyId))) return sendJson(response,403,{error:"Meter not found or outside your assigned access."});
+      return sendJson(response,200,await database.listElectricityReadings(meterId));
+    }
+    if (method==="GET" && pathname===("/api/electricity/bills")) {
+      const residentOrganizationId=user.role==="resident"?getProperty(data,data.stay?.propertyId)?.organizationId:user.organizationId;
+      const residentId=user.role==="resident"?user.residentId:cleanText(url.searchParams.get("residentId")||"",100);
+      const bills=await database.listElectricityBills({organizationId:residentOrganizationId,propertyId:cleanText(url.searchParams.get("propertyId")||"",100),roomId:cleanText(url.searchParams.get("roomId")||"",36),residentId,period:cleanText(url.searchParams.get("period")||"",10),status:cleanText(url.searchParams.get("status")||"",20),staffPropertyIds});
+      return sendJson(response,200,bills);
+    }
+    const billStatusMatch=pathname.match(/^\/api\/electricity\/bills\/([a-z0-9-]+)\/status$/i);
+    if (billStatusMatch && method==="PATCH") {
+      if (!["owner","staff"].includes(user.role)) return sendJson(response,403,{error:"Only owners and authorized staff can manage bill status."});
+      const body=await readBody(request),status=cleanText(body.status,20);
+      if (!["draft","due","disputed","paid"].includes(status)) return sendJson(response,400,{error:"Choose a valid bill status."});
+      const accessible=await database.listElectricityBills({organizationId:user.organizationId,staffPropertyIds});
+      const bill=accessible.find(item=>item.id===billStatusMatch[1]);
+      if (!bill || (user.role==="staff"&&!staffPropertyIds.includes(bill.propertyId))) return sendJson(response,403,{error:"Bill not found or outside your assigned access."});
+      await database.updateElectricityBill({billId:billStatusMatch[1],organizationId:user.organizationId,status,paidAmount:Number(body.paidAmount)||0,paymentReference:cleanText(body.paymentReference,100),paymentDate:cleanText(body.paymentDate,10)||null,dueDate:cleanText(body.dueDate,10)||null,actorUserId:user.id,actorRole:user.role,details:`Bill status changed to ${status}`});
+      return sendJson(response,200,{status,message:"Bill status updated."});
+    }
+    const billDisputeMatch=pathname.match(/^\/api\/electricity\/bills\/([a-z0-9-]+)\/dispute$/i);
+    if (billDisputeMatch && method==="POST") {
+      return sendJson(response,410,{error:"Use the complete dispute submission endpoint."});
+    }
+    const billCorrectionMatch=pathname.match(/^\/api\/electricity\/bills\/([a-z0-9-]+)\/corrections$/i);
+    if (billCorrectionMatch && method==="POST") {
+      if (!["owner","staff"].includes(user.role)) return sendJson(response,403,{error:"Only owners and authorized staff can request bill corrections."});
+      const body=await readBody(request),correctedAmount=Number(body.correctedAmount),reason=cleanText(body.reason,1000);
+      if (!Number.isFinite(correctedAmount)||correctedAmount<0||!reason) return sendJson(response,400,{error:"Enter a valid corrected amount and mandatory reason."});
+      const accessible=await database.listElectricityBills({organizationId:user.organizationId,staffPropertyIds});
+      const bill=accessible.find(item=>item.id===billCorrectionMatch[1]);
+      if (!bill || (user.role==="staff"&&!staffPropertyIds.includes(bill.propertyId))) return sendJson(response,403,{error:"Bill not found or outside your assigned access."});
+      const id=await database.createElectricityBillCorrection({organizationId:user.organizationId,originalBillId:billCorrectionMatch[1],correctedAmount,reason,requestedBy:user.id,actorRole:user.role,affectedReadingId:cleanText(body.affectedReadingId,36)||null});
+      return sendJson(response,201,{id,message:"Bill correction request submitted."});
+    }
+    if (method==="GET" && pathname===("/api/electricity/bill-corrections")) {
+      return sendJson(response,200,await database.listElectricityBillCorrections({organizationId:user.organizationId,status:cleanText(url.searchParams.get("status")||"",20),staffPropertyIds}));
+    }
+    const billCorrectionReviewMatch=pathname.match(/^\/api\/electricity\/bill-corrections\/([a-z0-9-]+)\/review$/i);
+    if (billCorrectionReviewMatch && method==="PATCH") {
+      if (!["owner","staff"].includes(user.role)) return sendJson(response,403,{error:"Only owners and authorized staff can review bill corrections."});
+      const body=await readBody(request),status=cleanText(body.status,20),reviewReason=cleanText(body.reviewReason,1000);
+      if (!["approved","rejected"].includes(status)||(!reviewReason&&status==="rejected")) return sendJson(response,400,{error:"Choose approved or rejected and provide a rejection reason."});
+      const accessible=await database.listElectricityBillCorrections({organizationId:user.organizationId,staffPropertyIds});
+      if (!accessible.some(c=>c.id===billCorrectionReviewMatch[1])) return sendJson(response,403,{error:"Bill correction not found or outside your assigned access."});
+      if (status==="approved") await database.approveElectricityBillCorrection({correctionId:billCorrectionReviewMatch[1],organizationId:user.organizationId,reviewedBy:user.id,actorRole:user.role,reviewReason});
+      else await database.rejectElectricityBillCorrection({correctionId:billCorrectionReviewMatch[1],organizationId:user.organizationId,reviewedBy:user.id,actorRole:user.role,reviewReason});
+      return sendJson(response,200,{status,message:`Bill correction ${status}.`});
+    }
+    if (method==="GET" && pathname===("/api/electricity/reading-history")) {
+      const history=await database.listElectricityReadingHistory({organizationId:user.organizationId,propertyId:cleanText(url.searchParams.get("propertyId")||"",100),roomId:cleanText(url.searchParams.get("roomId")||"",36),meterId:cleanText(url.searchParams.get("meterId")||"",36),readingDate:cleanText(url.searchParams.get("date")||"",10),status:cleanText(url.searchParams.get("status")||"",20),staffPropertyIds});
+      return sendJson(response,200,history);
+    }
+    const correctionCreateMatch=pathname.match(/^\/api\/electricity\/readings\/([a-z0-9-]+)\/corrections$/i);
+    if (correctionCreateMatch && method==="POST") {
+      const body=await readBody(request),corrected=Number(body.correctedCurrentReading),reason=cleanText(body.reason,1000);
+      if (!Number.isFinite(corrected)||corrected<0||!reason) return sendJson(response,400,{error:"Enter a valid corrected reading and mandatory reason."});
+      const reading=await database.getElectricityReading(correctionCreateMatch[1],user.organizationId);
+      if (!reading || (user.role==="staff"&&!staffPropertyIds.includes(reading.propertyId))) return sendJson(response,403,{error:"Reading not found or outside your assigned access."});
+      const id=await database.createElectricityCorrection({organizationId:user.organizationId,originalReadingId:reading.id,correctedCurrentReading:corrected,reason,requestedBy:user.id,actorRole:user.role});
+      return sendJson(response,201,{id,message:"Correction request submitted."});
+    }
+    if (method==="GET" && pathname===("/api/electricity/corrections")) {
+      return sendJson(response,200,await database.listElectricityCorrections({organizationId:user.organizationId,meterId:cleanText(url.searchParams.get("meterId")||"",36),status:cleanText(url.searchParams.get("status")||"",20),propertyId:cleanText(url.searchParams.get("propertyId")||"",100),roomId:cleanText(url.searchParams.get("roomId")||"",36),readingDate:cleanText(url.searchParams.get("date")||"",10),staffPropertyIds}));
+    }
+    const correctionReviewMatch=pathname.match(/^\/api\/electricity\/corrections\/([a-z0-9-]+)\/review$/i);
+    if (correctionReviewMatch && method==="PATCH") {
+      const body=await readBody(request),status=cleanText(body.status,20),reviewReason=cleanText(body.reviewReason,1000);
+      if (!["approved","rejected"].includes(status)||(!reviewReason&&status==="rejected")) return sendJson(response,400,{error:"Choose approved or rejected and provide a rejection reason."});
+      const accessibleCorrections=await database.listElectricityCorrections({organizationId:user.organizationId,staffPropertyIds});
+      if (!accessibleCorrections.some(c=>c.id===correctionReviewMatch[1])) return sendJson(response,403,{error:"Correction request not found or outside your assigned access."});
+      if (status==="approved") await database.approveElectricityCorrection({correctionId:correctionReviewMatch[1],organizationId:user.organizationId,reviewedBy:user.id,actorRole:user.role,reviewReason});
+      else await database.rejectElectricityCorrection({correctionId:correctionReviewMatch[1],organizationId:user.organizationId,reviewedBy:user.id,actorRole:user.role,reviewReason});
+      return sendJson(response,200,{status,message:`Correction ${status}.`});
+    }
+    const proofMatch=pathname.match(/^\/api\/electricity\/readings\/([a-z0-9-]+)\/proof$/i);
+    if (proofMatch && method==="GET") {
+      const reading=await database.getElectricityReading(proofMatch[1],user.organizationId);
+      if (!reading||!reading.proofPath) return sendJson(response,404,{error:"Reading proof not found."});
+      if (user.role==="staff"&&!staffPropertyIds.includes(reading.propertyId)) return sendJson(response,403,{error:"Reading proof is outside your assigned access."});
+      response.writeHead(200,{"Content-Type":reading.proofMime||"application/octet-stream","Content-Disposition":`inline; filename="${(reading.proofOriginalName||"meter-proof").replace(/["\r\n]/g,"_")}"`,"Cache-Control":"private, no-store"});
+      fs.createReadStream(reading.proofPath).on("error",()=>sendJson(response,404,{error:"Stored reading proof could not be read."})).pipe(response);
+      return;
+    }
+    const verifyReadingMatch=pathname.match(/^\/api\/electricity\/readings\/([a-z0-9-]+)\/verify$/i);
+    if (verifyReadingMatch && method==="PATCH") {
+      const body=await readBody(request),status=cleanText(body.status,20),reason=cleanText(body.reason,500);
+      if (!["verified","rejected"].includes(status)||(!reason&&status==="rejected")) return sendJson(response,400,{error:"Choose verified or rejected and provide a rejection reason."});
+      const reading=await database.getElectricityReading(verifyReadingMatch[1],user.organizationId);
+      if (!reading || (user.role==="staff"&&!staffPropertyIds.includes(reading.propertyId))) return sendJson(response,403,{error:"Reading not found or outside your assigned access."});
+      await database.verifyElectricityReading({readingId:reading.id,status,reason,verifiedBy:user.id,actorRole:user.role});
+      return sendJson(response,200,{status,message:`Reading ${status}.`});
+    }
+    if (method==="POST" && pathname===("/api/electricity/billing")) {
+      const body=await readBody(request),meterId=cleanText(body.meterId,36),tariffId=cleanText(body.tariffId,36),stayId=cleanText(body.stayId,100),residentId=cleanText(body.residentId,100),period=cleanText(body.period,10);
+      const meter=(await database.listElectricityMeters({organizationId:user.organizationId,staffPropertyIds})).find(item=>item.id===meterId);
+      if (!meter || (user.role==="staff"&&!staffPropertyIds.includes(meter.propertyId))) return sendJson(response,403,{error:"Meter not found or outside your assigned access."});
+      if (!meterId||!tariffId||!stayId||!residentId||!validDate(period)) return sendJson(response,400,{error:"Choose meter, tariff, resident and billing period."});
+      const readings=await database.listElectricityReadings(meterId),latest=readings[0]||{previousReading:meter.currentReading,currentReading:meter.currentReading,meterFactor:meter.meterFactor,consumption:0},tariffs=await database.listElectricityTariffs(user.organizationId),tariff=tariffs.find(t=>t.id===tariffId);
+      if (!tariff) return sendJson(response,404,{error:"Tariff not found."});
+      if (tariff.propertyId!==meter.propertyId || (user.role==="staff"&&!staffPropertyIds.includes(tariff.propertyId))) return sendJson(response,403,{error:"Tariff does not belong to this meter property."});
+      let charge=0;
+      if (tariff.tariffType==="flat") charge=latest.consumption*tariff.flatRate;
+      else { let remaining=latest.consumption,previous=0; for(const slab of tariff.slabs){const upper=slab.to===null?Infinity:slab.to,units=Math.max(0,Math.min(remaining,upper-previous));charge+=units*slab.rate;remaining-=units;previous=upper;if(remaining<=0)break;} }
+      const allocations=await database.listElectricityAllocations(meterId),allocation=allocations.find(a=>a.stayId===stayId&&a.residentId===residentId),allocationType=allocation?.allocationType||"individual";
+      let allocationPercentage=100;
+      if (allocationType==="percentage") allocationPercentage=Number(allocation.percentage||0);
+      if (allocationType==="equal") allocationPercentage=100/Math.max(1,allocations.filter(a=>a.effectiveTo===null).length);
+      const fixedCharge=tariff.fixedCharge*allocationPercentage/100,additionalCharge=tariff.additionalCharge*allocationPercentage/100;
+      const chargeAmount=allocationType==="custom" ? Number(allocation?.customAmount||0) : charge*allocationPercentage/100+fixedCharge+additionalCharge;
+      const snapshot={tariffType:tariff.tariffType,flatRate:tariff.flatRate,slabs:tariff.slabs,fixedCharge:tariff.fixedCharge,additionalCharge:tariff.additionalCharge};
+      const dueDate=new Date(`${period}T00:00:00Z`);dueDate.setUTCDate(dueDate.getUTCDate()+10);
+      const id=await database.createElectricityBillingSnapshot({organizationId:user.organizationId,propertyId:tariff.propertyId,meterId,stayId,residentId,tariffId,billingPeriod:period,previousReading:latest.previousReading,currentReading:latest.currentReading,meterFactor:latest.meterFactor,consumption:latest.consumption,allocationType,allocationPercentage,tariffSnapshot:snapshot,fixedCharge,additionalCharge,chargeAmount,billStatus:"due",dueDate:dueDate.toISOString().slice(0,10),createdBy:user.id});
+      await database.createElectricityBillNotification({organizationId:user.organizationId,residentId,billId:id,message:`A new electricity bill is available for ${period}.`});
+      return sendJson(response,201,{id,chargeAmount,consumption:latest.consumption,allocationType,allocationPercentage});
+    }
+    return sendJson(response,404,{error:"Electricity API route not found."});
+  }
+
+  if (method === "GET" && pathname === "/api/resident-profiles") {
+    const propertyId = cleanText(url.searchParams.get("propertyId") || "", 100);
+    let residentUserId = null;
+    let staffPropertyIds = [];
+    if (user.role === "resident") residentUserId = user.id;
+    if (user.role === "staff") {
+      const member = data.staff.find(item => item.id === user.staffId && item.active);
+      if (!member) return sendJson(response, 403, { error: "Your staff profile is inactive." });
+      staffPropertyIds = member.propertyIds;
+    }
+    if (!["owner","staff","resident"].includes(user.role)) return sendJson(response, 403, { error: "Resident profiles are not available to this account." });
+    const profiles = await database.listResidentProfiles({ organizationId:user.organizationId, residentUserId, propertyId, staffPropertyIds });
+    return sendJson(response, 200, profiles);
+  }
+
+  const residentProfileMatch = pathname.match(/^\/api\/resident-profiles\/([a-z0-9-]+)$/i);
+  if (residentProfileMatch) {
+    const profile = await database.getResidentProfile(residentProfileMatch[1], user.organizationId);
+    if (!profile) return sendJson(response, 404, { error: "Resident profile not found." });
+    if (user.role === "resident" && profile.residentId !== user.residentId) return sendJson(response, 403, { error: "You can only manage your own profile." });
+    if (user.role === "staff") {
+      const member = data.staff.find(item => item.id === user.staffId && item.active);
+      if (!member?.propertyIds.includes(profile.propertyId)) return sendJson(response, 403, { error: "This resident is outside your assigned property access." });
+    }
+
+    const residentProfileAuditMatch = pathname.match(/^\/api\/resident-profiles\/([a-z0-9-]+)\/audit$/i);
+    if (method === "GET" && residentProfileAuditMatch) {
+      if (!["owner","staff","resident"].includes(user.role)) return sendJson(response, 403, { error: "Profile audit history is not available." });
+      const profile = await database.getResidentProfile(residentProfileAuditMatch[1], user.organizationId);
+      if (!profile) return sendJson(response, 404, { error: "Resident profile not found." });
+      if (user.role === "resident" && profile.residentId !== user.residentId) return sendJson(response, 403, { error: "You can only view your own profile history." });
+      if (user.role === "staff") {
+        const member = data.staff.find(item => item.id === user.staffId && item.active);
+        if (!member?.propertyIds.includes(profile.propertyId)) return sendJson(response, 403, { error: "This resident is outside your assigned property access." });
+      }
+      return sendJson(response, 200, await database.listResidentAudit(profile.residentId, user.organizationId));
+    }
+    if (method === "GET") return sendJson(response, 200, profile);
+    if (method === "PUT") {
+      if (!["owner","staff","resident"].includes(user.role)) return sendJson(response, 403, { error: "You cannot update this profile." });
+      const body = await readBody(request);
+      const fields = ["contactPhone","email","emergencyName","emergencyPhone","emergencyRelation","occupation","employer","guarantorName","guarantorPhone","guarantorRelation","guarantorAddress","preferredLanguage","address"];
+      const input = {};
+      for (const field of fields) input[field] = cleanText(body[field], field === "address" || field === "guarantorAddress" ? 500 : field === "email" ? 254 : 150);
+      if (input.email && !validEmail(input.email)) return sendJson(response, 400, { error: "Enter a valid email address." });
+      await database.saveResidentProfile({ residentId:profile.residentId, ...input, actorUserId:user.id, actorRole:user.role });
+      return sendJson(response, 200, await database.getResidentProfile(profile.residentId, user.organizationId));
+    }
+  }
+
+  if (method === "GET" && pathname === "/api/resident-documents") {
+    const propertyId = cleanText(url.searchParams.get("propertyId") || "", 100);
+    const residentId = cleanText(url.searchParams.get("residentId") || "", 100);
+    const status = cleanText(url.searchParams.get("status") || "", 20);
+    let staffPropertyIds = [];
+    if (user.role === "staff") {
+      const member = data.staff.find(item => item.id === user.staffId && item.active);
+      if (!member) return sendJson(response, 403, { error: "Your staff profile is inactive." });
+      staffPropertyIds = member.propertyIds;
+    }
+    if (!["owner","staff","resident"].includes(user.role)) return sendJson(response, 403, { error: "Resident documents are not available to this account." });
+    const ownResidentId = user.role === "resident" ? user.residentId : null;
+    if (user.role === "resident" && !ownResidentId) return sendJson(response, 200, []);
+    const residentOrganizationId = user.role === "resident"
+      ? getProperty(data, data.stay?.propertyId)?.organizationId
+      : user.organizationId;
+    const documents = await database.listResidentDocuments({
+      organizationId:residentOrganizationId,
+      residentId:user.role === "resident" ? ownResidentId : residentId,
+      propertyId,
+      status,
+      staffPropertyIds
+    });
+    return sendJson(response, 200, documents);
+  }
+
+  if (method === "GET" && pathname === "/api/resident-document-notifications") {
+    if (!["owner","staff","resident"].includes(user.role)) return sendJson(response, 403, { error:"Document notifications are not available." });
+    const notificationOrganizationId = user.role === "resident"
+      ? getProperty(data, data.stay?.propertyId)?.organizationId
+      : user.organizationId;
+    await database.createExpiryResidentNotifications({ userId:user.id, role:user.role, organizationId:notificationOrganizationId });
+    return sendJson(response, 200, await database.listResidentDocumentNotifications(user.id));
+  }
+
+  if (method === "POST" && pathname === "/api/resident-documents") {
+    if (!["owner","staff","resident"].includes(user.role)) return sendJson(response, 403, { error: "You cannot upload resident documents." });
+    const body = await readBody(request);
+    const residentId = cleanText(body.residentId, 100);
+    const stayId = cleanText(body.stayId, 100);
+    const stay = data.stays.find(item => item.id === stayId && item.status === "active");
+    if (!stay || stay.resident.id !== residentId) return sendJson(response, 404, { error: "The resident stay was not found." });
+    if (user.role === "resident" && stay.resident.id !== user.residentId) return sendJson(response, 403, { error: "You can only upload documents for your own stay." });
+    if (user.role === "staff") {
+      const member = data.staff.find(item => item.id === user.staffId && item.active);
+      if (!member?.propertyIds.includes(stay.propertyId)) return sendJson(response, 403, { error: "This resident is outside your assigned property access." });
+    }
+    const allowedTypes = ["identity_proof","address_proof","rental_agreement","guarantor_document"];
+    const documentType = cleanText(body.documentType, 30);
+    const title = cleanText(body.title, 150);
+    const originalName = cleanText(body.fileName, 255);
+    const mimeType = cleanText(body.mimeType, 100);
+    const base64 = typeof body.base64 === "string" ? body.base64 : "";
+    const allowedMime = ["application/pdf","image/jpeg","image/png"];
+    if (!allowedTypes.includes(documentType) || !title || !originalName || !allowedMime.includes(mimeType) || !base64) return sendJson(response, 400, { error: "Choose a supported document type and PDF/JPEG/PNG file." });
+    let buffer;
+    try { buffer = Buffer.from(base64, "base64"); } catch { return sendJson(response, 400, { error: "The uploaded file is invalid." }); }
+    if (!buffer.length || buffer.length > 5 * 1024 * 1024) return sendJson(response, 400, { error: "Document files must be between 1 byte and 5 MB." });
+    const uploadDir = path.join(__dirname, "uploads", "resident-documents");
+    await fs.promises.mkdir(uploadDir, { recursive:true });
+    const storedName = `${randomUUID()}${path.extname(originalName).toLowerCase() || (mimeType === "application/pdf" ? ".pdf" : mimeType === "image/png" ? ".png" : ".jpg")}`;
+    const filePath = path.join(uploadDir, storedName);
+    await fs.promises.writeFile(filePath, buffer);
+    const expiryDate = cleanText(body.expiryDate, 10);
+    if (expiryDate && !validDate(expiryDate)) {
+      await fs.promises.unlink(filePath).catch(() => {});
+      return sendJson(response, 400, { error: "Choose a valid expiry date." });
+    }
+    const documentOrganizationId = user.role === "resident"
+      ? getProperty(data, stay.propertyId)?.organizationId
+      : user.organizationId;
+    const replaceDocumentId = cleanText(body.replaceDocumentId, 36);
+    if (replaceDocumentId) {
+      const existing = await database.getResidentDocument(replaceDocumentId, documentOrganizationId);
+      if (!existing || existing.residentId !== residentId || existing.propertyId !== stay.propertyId) {
+        await fs.promises.unlink(filePath).catch(() => {});
+        return sendJson(response, 404, { error:"The document to replace was not found." });
+      }
+      const oldPath = await database.deleteResidentDocument({ id:existing.id, organizationId:documentOrganizationId, actorUserId:user.id, actorRole:user.role });
+      await fs.promises.unlink(oldPath).catch(() => {});
+    }
+    const id = await database.createResidentDocument({
+      organizationId:documentOrganizationId,propertyId:stay.propertyId,stayId,residentId,
+      documentType,title,originalName,storedName,mimeType,fileSize:buffer.length,filePath,expiryDate:expiryDate || null,
+      uploadedBy:user.id,actorRole:user.role
+    });
+    return sendJson(response, 201, { id, status:"pending", message:"Document uploaded for verification." });
+  }
+
+  const residentDocumentMatch = pathname.match(/^\/api\/resident-documents\/([a-z0-9-]+)$/i);
+  const residentDocumentDownloadMatch = pathname.match(/^\/api\/resident-documents\/([a-z0-9-]+)\/download$/i);
+  const residentDocumentVerifyMatch = pathname.match(/^\/api\/resident-documents\/([a-z0-9-]+)\/verify$/i);
+  if (method === "GET" && residentDocumentDownloadMatch) {
+    const documentOrganizationId = user.role === "resident"
+      ? getProperty(data, data.stay?.propertyId)?.organizationId
+      : user.organizationId;
+    const document = await database.getResidentDocument(residentDocumentDownloadMatch[1], documentOrganizationId);
+    if (!document) return sendJson(response, 404, { error: "Document not found." });
+    if (user.role === "resident" && document.residentId !== user.residentId) return sendJson(response, 403, { error: "You can only download your own documents." });
+    if (user.role === "staff") {
+      const member = data.staff.find(item => item.id === user.staffId && item.active);
+      if (!member?.propertyIds.includes(document.propertyId)) return sendJson(response, 403, { error: "This document is outside your assigned property access." });
+    }
+    if (!["owner","staff","resident"].includes(user.role)) return sendJson(response, 403, { error: "You cannot download this document." });
+    response.writeHead(200, { "Content-Type":document.mimeType, "Content-Disposition":`inline; filename="${document.originalName.replace(/["\r\n]/g,"_")}"`, "Cache-Control":"private, no-store" });
+    fs.createReadStream(document.filePath).on("error", () => sendJson(response, 404, { error:"Stored document could not be read." })).pipe(response);
+    return;
+  }
+  if (method === "PATCH" && residentDocumentVerifyMatch) {
+    if (!["owner","staff"].includes(user.role)) return sendJson(response, 403, { error: "Only owners and authorized staff can verify documents." });
+    const document = await database.getResidentDocument(residentDocumentVerifyMatch[1], user.organizationId);
+    if (!document) return sendJson(response, 404, { error: "Document not found." });
+    if (user.role === "staff") {
+      const member = data.staff.find(item => item.id === user.staffId && item.active);
+      if (!member?.propertyIds.includes(document.propertyId)) return sendJson(response, 403, { error: "This document is outside your assigned property access." });
+    }
+    const body = await readBody(request);
+    const status = cleanText(body.status, 20);
+    const reason = cleanText(body.reason, 500);
+    if (!["approved","rejected","expired"].includes(status) || (status === "rejected" && !reason)) return sendJson(response, 400, { error: "Choose approved, rejected or expired and provide a rejection reason when rejected." });
+    await database.verifyResidentDocument({ id:document.id, organizationId:user.organizationId, status, reason, actorUserId:user.id, actorRole:user.role });
+    return sendJson(response, 200, { status, message:`Document ${status}.` });
+  }
+  if (method === "DELETE" && residentDocumentMatch) {
+    const documentOrganizationId = user.role === "resident"
+      ? getProperty(data, data.stay?.propertyId)?.organizationId
+      : user.organizationId;
+    const document = await database.getResidentDocument(residentDocumentMatch[1], documentOrganizationId);
+    if (!document) return sendJson(response, 404, { error: "Document not found." });
+    if (user.role === "resident" && document.residentId !== user.residentId) return sendJson(response, 403, { error: "You can only delete your own documents." });
+    if (user.role === "staff") {
+      const member = data.staff.find(item => item.id === user.staffId && item.active);
+      if (!member?.propertyIds.includes(document.propertyId)) return sendJson(response, 403, { error: "This document is outside your assigned property access." });
+    }
+    if (!["owner","staff","resident"].includes(user.role)) return sendJson(response, 403, { error: "You cannot delete this document." });
+    const filePath = await database.deleteResidentDocument({ id:document.id, organizationId:documentOrganizationId, actorUserId:user.id, actorRole:user.role });
+    await fs.promises.unlink(filePath).catch(() => {});
+    return sendJson(response, 200, { deleted:true });
+  }
+
+  if (method === "GET" && pathname === "/api/visitors") {
+    const propertyId = cleanText(url.searchParams.get("propertyId") || "", 100);
+    const date = cleanText(url.searchParams.get("date") || "", 10);
+    const status = cleanText(url.searchParams.get("status") || "", 30);
+    const search = cleanText(url.searchParams.get("search") || "", 100);
+    const allowedStatuses = ["pending","approved","rejected","checked_in","checked_out"];
+    if (status && !allowedStatuses.includes(status)) return sendJson(response, 400, { error: "Choose a valid visitor status." });
+    if (date && !validDate(date)) return sendJson(response, 400, { error: "Choose a valid visitor date." });
+    let residentId = null;
+    let staffPropertyIds = [];
+    if (user.role === "resident") {
+      residentId = data.stays.find(stay => stay.status === "active")?.residentId || null;
+      if (!residentId) return sendJson(response, 200, []);
+    }
+    if (user.role === "staff") {
+      const member = data.staff.find(item => item.id === user.staffId && item.active);
+      if (!member) return sendJson(response, 403, { error: "Your staff profile is inactive." });
+      staffPropertyIds = member.propertyIds;
+    }
+    if (user.role === "admin") return sendJson(response, 403, { error: "Platform admins cannot manage visitor requests." });
+    const visitors = await database.listVisitors({
+      organizationId: user.organizationId,
+      propertyId,
+      status,
+      search,
+      date,
+      residentId,
+      staffPropertyIds
+    });
+    return sendJson(response, 200, visitors);
+  }
+
+  if (method === "POST" && pathname === "/api/visitors") {
+    if (!["resident","staff"].includes(user.role)) return sendJson(response, 403, { error: "Only residents and authorized staff can register visitors." });
+    const body = await readBody(request);
+    const stayId = cleanText(body.stayId, 100);
+    const stay = data.stays.find(item => item.id === stayId && item.status === "active");
+    if (!stay) return sendJson(response, 404, { error: "The resident stay was not found or is no longer active." });
+    if (user.role === "resident" && stay.residentId !== data.stays.find(item => item.status === "active")?.residentId) {
+      return sendJson(response, 403, { error: "You can only register visitors for your own active stay." });
+    }
+    if (user.role === "staff") {
+      const member = data.staff.find(item => item.id === user.staffId && item.active);
+      if (!member?.propertyIds.includes(stay.propertyId)) return sendJson(response, 403, { error: "This stay is outside your assigned property access." });
+    }
+    const visitorName = cleanText(body.visitorName, 100);
+    const phone = cleanText(body.phone, 30);
+    const purpose = cleanText(body.purpose, 500);
+    const visitDate = cleanText(body.visitDate, 10);
+    const expectedTime = cleanText(body.expectedTime, 5);
+    if (!visitorName || !phone || !purpose || !validDate(visitDate) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(expectedTime)) {
+      return sendJson(response, 400, { error: "Enter visitor name, phone, purpose, a valid visit date and expected time." });
+    }
+    const policy = await database.getVisitorPolicy(stay.propertyId);
+    if (expectedTime < policy.visitingStart || expectedTime > policy.visitingEnd) return sendJson(response, 400, { error: `Visiting hours for this property are ${policy.visitingStart}–${policy.visitingEnd}.` });
+    if (policy.requirePhotoId && (!cleanText(body.photoIdType, 60) || !cleanText(body.photoIdNumber, 100))) return sendJson(response, 400, { error: "Photo ID type and number are required by this property." });
+    const id = await database.createVisitor({
+      organizationId: user.organizationId,
+      propertyId: stay.propertyId,
+      stayId,
+      residentId: stay.residentId,
+      room: stay.room,
+      visitorName,
+      phone,
+      photoIdType: cleanText(body.photoIdType, 60),
+      photoIdNumber: cleanText(body.photoIdNumber, 100),
+      vehicleDetails: cleanText(body.vehicleDetails, 100),
+      purpose,
+      visitDate,
+      expectedTime,
+      validityMinutes: policy.maxDurationMinutes,
+      registeredByUserId: user.id,
+      actorRole: user.role
+    });
+    return sendJson(response, 201, { id, status:"pending", message:"Visitor request submitted." });
+  }
+
+  const visitorDecisionMatch = pathname.match(/^\/api\/visitors\/([a-z0-9-]+)\/decision$/i);
+  if (method === "PATCH" && visitorDecisionMatch) {
+    if (!["owner","staff"].includes(user.role)) return sendJson(response, 403, { error: "Only owners and authorized staff can decide visitor requests." });
+    const body = await readBody(request);
+    const decision = cleanText(body.decision, 10);
+    if (!["approved","rejected"].includes(decision)) return sendJson(response, 400, { error: "Choose approved or rejected." });
+    const reason = cleanText(body.reason, 500);
+    if (decision === "rejected" && !reason) return sendJson(response, 400, { error: "A rejection reason is required." });
+    const token = decision === "approved" ? randomBytes(24).toString("base64url") : null;
+    const tokenHash = token ? hashVisitorToken(token) : null;
+    const issuedAt = decision === "approved" ? new Date().toISOString() : null;
+    await database.decideVisitor({ id:visitorDecisionMatch[1], organizationId:user.organizationId, decision, actorUserId:user.id, actorRole:user.role, reason, tokenHash, passIssuedAt:issuedAt });
+    const visitor = await database.verifyVisitorPass(tokenHash);
+    const qrDataUrl = decision === "approved" ? await QRCode.toDataURL(JSON.stringify({ token, visitorId:visitor.id, propertyId:visitor.propertyId, visitDate:visitor.visitDate, expectedTime:visitor.expectedTime })) : null;
+    return sendJson(response, 200, { decision, passToken:token, qrDataUrl });
+  }
+
+  const visitorPassMatch = pathname.match(/^\/api\/visitors\/([a-z0-9-]+)\/pass$/i);
+  if (method === "GET" && visitorPassMatch) {
+    if (!["owner","resident"].includes(user.role)) return sendJson(response, 403, { error: "Approved visitor passes are available to owners and the linked resident." });
+    const visitors = await database.listVisitors({ organizationId:user.organizationId });
+    const visitor = visitors.find(item => item.id === visitorPassMatch[1]);
+    if (!visitor) return sendJson(response, 404, { error: "Visitor request not found." });
+    if (user.role === "resident") {
+      const residentId = data.stays.find(stay => stay.status === "active")?.residentId;
+      if (visitor.residentId !== residentId) return sendJson(response, 403, { error: "This pass belongs to another resident." });
+    }
+    if (visitor.status !== "approved") return sendJson(response, 409, { error: "A QR pass is available only for approved requests." });
+    const token = randomBytes(24).toString("base64url");
+    const issuedAt = new Date().toISOString();
+    await database.issueVisitorPass({ id:visitor.id, organizationId:user.organizationId, tokenHash:hashVisitorToken(token), passIssuedAt:issuedAt });
+    const qrDataUrl = await QRCode.toDataURL(JSON.stringify({ token, visitorId:visitor.id, propertyId:visitor.propertyId, visitDate:visitor.visitDate, expectedTime:visitor.expectedTime }));
+    return sendJson(response, 200, { passToken:token, qrDataUrl, visitor });
+  }
+
+  if (method === "POST" && pathname === "/api/visitors/verify") {
+    if (user.role !== "staff") return sendJson(response, 403, { error: "Only staff can verify visitor passes." });
+    const body = await readBody(request);
+    let payload;
+    try { payload = JSON.parse(cleanText(body.payload, 2000)); } catch { payload = { token:cleanText(body.token, 100) }; }
+    const token = cleanText(payload.token || body.token, 100);
+    if (!token) return sendJson(response, 400, { error: "A QR pass token is required." });
+    const visitor = await database.verifyVisitorPass(hashVisitorToken(token));
+    if (!visitor) return sendJson(response, 404, { error: "Invalid visitor pass." });
+    if (visitor.status === "rejected") return sendJson(response, 409, { error: "This visitor request was rejected." });
+    if (visitor.status === "checked_out") return sendJson(response, 409, { error: "This pass has already been used and checked out." });
+    if (!["approved","checked_in"].includes(visitor.status)) return sendJson(response, 409, { error: "This pass is not approved." });
+    if (visitor.status === "approved") {
+      const validity = visitorPassValidity(visitor);
+      if (!validity.valid) return sendJson(response, 409, { error: validity.reason });
+    }
+    const member = data.staff.find(item => item.id === user.staffId && item.active);
+    if (!member?.propertyIds.includes(visitor.propertyId)) return sendJson(response, 403, { error: "This pass belongs to a property outside your access." });
+    return sendJson(response, 200, visitor);
+  }
+
+  const visitorEntryMatch = pathname.match(/^\/api\/visitors\/([a-z0-9-]+)\/(check-in|check-out)$/i);
+  if (method === "POST" && visitorEntryMatch) {
+    if (user.role !== "staff") return sendJson(response, 403, { error: "Only staff can record visitor entry and exit." });
+    const body = await readBody(request);
+    let payload;
+    try { payload = JSON.parse(cleanText(body.payload, 2000)); } catch { payload = { token:cleanText(body.token, 100) }; }
+    const token = cleanText(payload.token || body.token, 100);
+    if (!token) return sendJson(response, 400, { error: "A QR pass token is required." });
+    const visitor = await database.verifyVisitorPass(hashVisitorToken(token));
+    if (!visitor) return sendJson(response, 404, { error: "Visitor pass not found." });
+    if (visitor.id !== visitorEntryMatch[1]) return sendJson(response, 409, { error: "The scanned pass does not match this visitor request." });
+    if (visitorEntryMatch[2] === "check-in") {
+      const validity = visitorPassValidity(visitor);
+      if (!validity.valid) return sendJson(response, 409, { error: "This pass is expired or not yet valid." });
+    }
+    const member = data.staff.find(item => item.id === user.staffId && item.active);
+    if (!member?.propertyIds.includes(visitor.propertyId)) return sendJson(response, 403, { error: "This visitor belongs to a property outside your access." });
+    await database.updateVisitorEntry({ id:visitorEntryMatch[1], organizationId:user.organizationId, action:visitorEntryMatch[2].replace("-", "_"), actorUserId:user.id, actorRole:user.role, details:`Visitor ${visitorEntryMatch[2].replace("-", " ")}` });
+    return sendJson(response, 200, { status:visitorEntryMatch[2] === "check-in" ? "checked_in" : "checked_out" });
+  }
+
+  if (method === "GET" && pathname === "/api/visitor-notifications") {
+    if (user.role === "staff") await database.createOverdueVisitorNotifications(user.id);
+    return sendJson(response, 200, await database.listVisitorNotifications(user.id));
+  }
+
+  const visitorAuditMatch = pathname.match(/^\/api\/visitors\/([a-z0-9-]+)\/audit$/i);
+  if (method === "GET" && visitorAuditMatch) {
+    if (!["owner","staff"].includes(user.role)) return sendJson(response, 403, { error: "Visitor audit logs are available to owners and staff." });
+    return sendJson(response, 200, await database.listVisitorAudit(visitorAuditMatch[1], user.organizationId));
+  }
+
+  if (method === "GET" && pathname === "/api/visitor-blacklist") {
+    if (user.role !== "owner") return sendJson(response, 403, { error: "Only owners can view the visitor blacklist." });
+    return sendJson(response, 200, await database.listVisitorBlacklist(user.organizationId));
+  }
+  if (method === "POST" && pathname === "/api/visitor-blacklist") {
+    if (user.role !== "owner") return sendJson(response, 403, { error: "Only owners can blacklist visitors." });
+    const body = await readBody(request);
+    const visitorName = cleanText(body.visitorName, 100);
+    const phone = cleanText(body.phone, 30);
+    const reason = cleanText(body.reason, 500);
+    if (!visitorName || !phone || !reason) return sendJson(response, 400, { error: "Visitor name, phone and blacklist reason are required." });
+    await database.addVisitorBlacklist({ organizationId:user.organizationId, visitorName, phone, reason, actorUserId:user.id });
+    return sendJson(response, 201, { message:"Visitor added to blacklist." });
+  }
+
+  const visitorPolicyMatch = pathname.match(/^\/api\/properties\/([a-z0-9-]+)\/visitor-policy$/i);
+  if (visitorPolicyMatch) {
+    const property = getProperty(data, visitorPolicyMatch[1]);
+    if (!property) return sendJson(response, 404, { error: "Property not found." });
+    if (method === "GET") return sendJson(response, 200, await database.getVisitorPolicy(property.id));
+    if (method === "PUT") {
+      if (user.role !== "owner") return sendJson(response, 403, { error: "Only owners can configure visitor policies." });
+      const body = await readBody(request);
+      const visitingStart = cleanText(body.visitingStart, 5);
+      const visitingEnd = cleanText(body.visitingEnd, 5);
+      const maxDurationMinutes = Number(body.maxDurationMinutes);
+      if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(visitingStart) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(visitingEnd) || visitingStart >= visitingEnd ||
+          !Number.isInteger(maxDurationMinutes) || maxDurationMinutes < 30 || maxDurationMinutes > 1440) {
+        return sendJson(response, 400, { error: "Enter valid visiting hours and a duration between 30 and 1,440 minutes." });
+      }
+      await database.saveVisitorPolicy({ propertyId:property.id, visitingStart, visitingEnd, maxDurationMinutes, requirePhotoId:Boolean(body.requirePhotoId), allowWalkIn:Boolean(body.allowWalkIn) });
+      return sendJson(response, 200, await database.getVisitorPolicy(property.id));
+    }
   }
 
   if (method === "GET" && pathname === "/api/finance") {
@@ -1419,6 +2181,17 @@ async function handleApi(request, response, url) {
       sharingTypes: [],
       rates: []
     };
+    if (typeof body.imageBase64 === "string" && body.imageBase64) {
+      const mime=cleanText(body.imageMime,100);
+      if(!["image/jpeg","image/png","image/webp"].includes(mime))return sendJson(response,400,{error:"Property image must be JPEG, PNG or WebP."});
+      const buffer=Buffer.from(body.imageBase64,"base64");
+      if(!buffer.length||buffer.length>5*1024*1024)return sendJson(response,400,{error:"Property image must be between 1 byte and 5 MB."});
+      const dir=path.join(__dirname,"uploads","property-images");await fs.promises.mkdir(dir,{recursive:true});
+      const originalName=cleanText(body.imageName,255)||"property-image";
+      const storedName=`${randomUUID()}${path.extname(originalName).toLowerCase()||(".jpg")}`;
+      await fs.promises.writeFile(path.join(dir,storedName),buffer);
+      property.image=`/uploads/property-images/${storedName}`;
+    }
     data.properties.push(property);
     await saveBusiness();
     return sendJson(response, 201, property);
@@ -1457,6 +2230,17 @@ async function handleApi(request, response, url) {
       return sendJson(response, 400, { error: "Provide valid shared amenity changes (maximum 60 characters per name)." });
     }
     if (body.houseRules !== undefined && (!Array.isArray(body.houseRules) || body.houseRules.length > 30 || body.houseRules.some(item => typeof item !== "string" || !item.trim() || item.trim().length > 200))) return sendJson(response, 400, { error: "Provide up to 30 non-empty house rules (maximum 200 characters each)." });
+    if (body.imageBase64 !== undefined && body.imageBase64) {
+      const mime=cleanText(body.imageMime,100);
+      if(!["image/jpeg","image/png","image/webp"].includes(mime))return sendJson(response,400,{error:"Property image must be JPEG, PNG or WebP."});
+      const buffer=Buffer.from(body.imageBase64,"base64");
+      if(!buffer.length||buffer.length>5*1024*1024)return sendJson(response,400,{error:"Property image must be between 1 byte and 5 MB."});
+      const dir=path.join(__dirname,"uploads","property-images");await fs.promises.mkdir(dir,{recursive:true});
+      const originalName=cleanText(body.imageName,255)||"property-image";
+      const storedName=`${randomUUID()}${path.extname(originalName).toLowerCase()||(".jpg")}`;
+      await fs.promises.writeFile(path.join(dir,storedName),buffer);
+      property.image=`/uploads/property-images/${storedName}`;
+    }
     for (const key of ["name", "location", "city", "description"]) if (body[key] !== undefined) property[key] = body[key].trim();
     if (body.capacity !== undefined) property.capacity = body.capacity;
     if (body.published !== undefined) property.published = body.published;
@@ -1587,6 +2371,31 @@ async function handleApi(request, response, url) {
       });
       await saveBusiness();
       return sendJson(response, 200, { menus: normalizedMenus, updatedCount: normalizedMenus.length, residentNoticePublished: true });
+    }
+    return sendJson(response, 405, { error: "Method not allowed." });
+  }
+
+  const propertyMealSkipsMatch = pathname.match(/^\/api\/properties\/([a-z0-9-]+)\/meal-skips$/i);
+  if (propertyMealSkipsMatch) {
+    if (user.role !== "owner") return sendJson(response, 403, { error: "Only property owners can view meal-skip requests." });
+    const property = getProperty(data, propertyMealSkipsMatch[1]);
+    if (!property) return sendJson(response, 404, { error: "Property not found." });
+    if (method === "GET") {
+      const date = url.searchParams.get("date") || "";
+      const meal = url.searchParams.get("meal") || "";
+      if ((date && !validDate(date)) || (meal && !["breakfast", "lunch", "eveningSnacks", "dinner"].includes(meal))) {
+        return sendJson(response, 400, { error: "Choose a valid date and meal filter." });
+      }
+      return sendJson(response, 200, await database.listOwnerMealSkips(user.organizationId, property.id, { date, meal }));
+    }
+    if (method === "PUT") {
+      const body = await readBody(request);
+      const meals = ["breakfast", "lunch", "eveningSnacks", "dinner"];
+      if (meals.some(meal => typeof body.cutoffs?.[meal] !== "string" || !/^([01]\d|2[0-3]):[0-5]\d$/.test(body.cutoffs[meal]))) {
+        return sendJson(response, 400, { error: "Set a valid cutoff time for each meal." });
+      }
+      await database.saveOwnerMealSkipCutoffs(user.organizationId, property.id, body.cutoffs);
+      return sendJson(response, 200, { propertyId: property.id, cutoffs: body.cutoffs });
     }
     return sendJson(response, 405, { error: "Method not allowed." });
   }
@@ -1866,6 +2675,37 @@ async function handleApi(request, response, url) {
     return sendJson(response, 200, serviceRequestView(ticket, data));
   }
 
+  if (pathname === "/api/occupier/meal-skips") {
+    if (!data.stay || data.stay.status !== "active") {
+      return sendJson(response, 403, { error: "An active resident stay is required to manage meal skips." });
+    }
+    if (method === "GET") {
+      return sendJson(response, 200, await database.listResidentMealSkips(user.id, data.stay.id));
+    }
+    if (method === "POST") {
+      const body = await readBody(request);
+      const mealLabels = {
+        breakfast: "Breakfast",
+        lunch: "Lunch",
+        eveningSnacks: "Evening snacks",
+        dinner: "Dinner"
+      };
+      const date = cleanText(body.date, 10);
+      const meals = Array.isArray(body.meals) ? [...new Set(body.meals)] : [];
+      if (!meals.length || meals.length > 4 || meals.some(meal => !mealLabels[meal]) || !validDate(date)) {
+        return sendJson(response, 400, { error: "Choose a valid meal and date." });
+      }
+      const requests = await database.createResidentMealSkips({
+        residentUserId: user.id,
+        stayId: data.stay.id,
+        date,
+        meals: meals.map(meal => ({ id: randomUUID(), meal, label: mealLabels[meal] }))
+      });
+      return sendJson(response, 201, { requests });
+    }
+    return sendJson(response, 405, { error: "Method not allowed." });
+  }
+
   if (method === "GET" && pathname === "/api/occupier/stay") {
     if (!data.stay) {
       return sendJson(response, 200, {
@@ -2130,6 +2970,7 @@ function serveStatic(request, response, url) {
     }
     response.writeHead(200, {
       "Content-Type": MIME_TYPES[path.extname(filePath)] || "application/octet-stream",
+      "Cache-Control": "no-store",
       "X-Content-Type-Options": "nosniff",
       "Referrer-Policy": "no-referrer"
     });

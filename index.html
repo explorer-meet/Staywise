@@ -9,7 +9,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/styles.css">
+    <link rel="stylesheet" href="/styles.css?v=20261231-1140">
   </head>
   <body>
     <main class="auth-shell" id="authView"></main>
@@ -35,30 +35,38 @@
           <button class="nav-link active" data-page="Overview"><span class="nav-icon" data-lucide="chart"></span>Overview</button>
           <button class="nav-link" data-page="Properties"><span class="nav-icon" data-lucide="building"></span>Properties <span class="nav-count"></span></button>
           <button class="nav-link" data-page="Residents"><span class="nav-icon" data-lucide="users"></span>Residents</button>
-          <button class="nav-link" data-page="Bookings & leads"><span class="nav-icon" data-lucide="arrow-up-right"></span>Bookings &amp; leads <span class="nav-dot hidden"></span></button>
+          <button class="nav-link" data-page="Profile & documents" data-sidebar-role="owner"><span class="nav-icon" data-lucide="clipboard"></span>Profile &amp; documents</button>
+          <button class="nav-link" data-page="Visitors" data-sidebar-role="owner"><span class="nav-icon" data-lucide="users"></span>Visitors</button>
+          <button class="nav-link" data-page="Electricity" data-sidebar-role="owner"><span class="nav-icon" data-lucide="zap"></span>Electricity</button>
+          <button class="nav-link" data-page="Bookings & leads"><span class="nav-icon" data-lucide="clipboard"></span>Bookings &amp; leads <span class="nav-dot hidden"></span></button>
           <button class="nav-link" data-page="Payments"><span class="nav-icon" data-lucide="wallet"></span>Payments</button>
           <button class="nav-link" data-page="Operations"><span class="nav-icon" data-lucide="clipboard"></span>Operations <span class="nav-count alert-count hidden"></span></button>
-          <button class="nav-link" data-page="Mess menu"><span class="nav-icon" data-lucide="sparkles"></span>Mess menu</button>
+          <button class="nav-link" data-page="Mess menu"><span class="nav-icon" data-lucide="utensils"></span>Mess menu</button>
           <button class="nav-link" data-page="Rates & notices"><span class="nav-icon" data-lucide="settings"></span>Rates &amp; notices</button>
           <div class="nav-label nav-label-spaced">GROW YOUR BUSINESS</div>
-          <button class="nav-link" data-page="Growth centre"><span class="nav-icon" data-lucide="sparkles"></span>Growth centre</button>
+          <button class="nav-link" data-page="Growth centre"><span class="nav-icon" data-lucide="zap"></span>Growth centre</button>
           <button class="nav-link" data-page="Analytics"><span class="nav-icon" data-lucide="chart"></span>Analytics</button>
           <div class="nav-label nav-label-spaced">MORE</div>
           <button class="nav-link" data-page="Find a PG"><span class="nav-icon" data-lucide="search"></span>Find a PG</button>
-          <button class="nav-link" data-page="Resident app"><span class="nav-icon" data-lucide="heart"></span>My Stay</button>
+          <button class="nav-link" data-page="Resident app"><span class="nav-icon" data-lucide="home"></span>My Stay</button>
           <button class="nav-link" data-page="Room details"><span class="nav-icon" data-lucide="door"></span>Room details</button>
           <button class="nav-link" data-page="Rent &amp; payments"><span class="nav-icon" data-lucide="wallet"></span>Rent &amp; payments</button>
+          <button class="nav-link" data-page="Electricity bills" data-sidebar-role="resident"><span class="nav-icon" data-lucide="zap"></span>Electricity bills</button>
           <button class="nav-link" data-page="Maintenance"><span class="nav-icon" data-lucide="wrench"></span>Maintenance</button>
+          <button class="nav-link" data-page="Profile & documents" data-sidebar-role="resident"><span class="nav-icon" data-lucide="clipboard"></span>Profile &amp; documents</button>
+          <button class="nav-link" data-page="Visitors" data-sidebar-role="resident"><span class="nav-icon" data-lucide="users"></span>Visitors</button>
           <button class="nav-link services-dropdown-toggle" id="residentServicesToggle" type="button" aria-expanded="false" aria-controls="residentServicesMenu">
-            <span class="nav-icon" data-lucide="sparkles"></span>Services<span class="services-dropdown-chevron" data-lucide="chevron-down"></span>
+            <span class="nav-icon" data-lucide="clipboard"></span>Services<span class="services-dropdown-chevron" data-lucide="chevron-down"></span>
           </button>
           <div class="resident-services-menu" id="residentServicesMenu" hidden>
-            <button class="nav-link resident-service-link service-nav-food" data-page="Food"><span class="nav-icon" data-lucide="sparkles"></span>Food</button>
-            <button class="nav-link resident-service-link service-nav-laundry" data-page="Laundry"><span class="nav-icon" data-lucide="clipboard"></span>Laundry</button>
-            <button class="nav-link resident-service-link service-nav-visitors" data-page="Visitors"><span class="nav-icon" data-lucide="users"></span>Visitors</button>
+            <button class="nav-link resident-service-link service-nav-food" data-page="Food"><span class="nav-icon" data-lucide="utensils"></span>Food</button>
+            <button class="nav-link resident-service-link service-nav-laundry" data-page="Laundry"><span class="nav-icon" data-lucide="laundry"></span>Laundry</button>
             <button class="nav-link resident-service-link service-nav-emergency" data-page="Emergency SOS"><span class="nav-icon" data-lucide="shield"></span>Emergency SOS</button>
           </div>
           <button class="nav-link" data-page="Staff workspace"><span class="nav-icon" data-lucide="users"></span>Staff workspace</button>
+          <button class="nav-link" data-page="Profile & documents" data-sidebar-role="staff"><span class="nav-icon" data-lucide="clipboard"></span>Profile &amp; documents</button>
+          <button class="nav-link" data-page="Visitors" data-sidebar-role="staff"><span class="nav-icon" data-lucide="users"></span>Visitors</button>
+          <button class="nav-link" data-page="Electricity" data-sidebar-role="staff"><span class="nav-icon" data-lucide="zap"></span>Electricity</button>
           <button class="nav-link" data-page="Platform admin"><span class="nav-icon" data-lucide="shield"></span>Platform admin</button>
         </nav>
         <div class="sidebar-bottom">
@@ -123,9 +131,9 @@
         <nav class="mobile-bottom-nav" aria-label="Mobile navigation">
           <button class="mobile-nav-link active" data-page="Overview"><span data-lucide="chart"></span>Home</button>
           <button class="mobile-nav-link" data-page="Properties"><span data-lucide="building"></span>Properties</button>
-          <button class="mobile-nav-link" data-page="Bookings & leads"><span data-lucide="arrow-up-right"></span>Leads<i></i></button>
+          <button class="mobile-nav-link" data-page="Bookings & leads"><span data-lucide="clipboard"></span>Leads<i></i></button>
           <button class="mobile-nav-link" data-page="Operations"><span data-lucide="clipboard"></span>Tasks</button>
-          <button class="mobile-nav-link" data-page="Resident app"><span data-lucide="heart"></span>My Stay</button>
+          <button class="mobile-nav-link" data-page="Resident app"><span data-lucide="home"></span>My Stay</button>
         </nav>
       </main>
       <div class="sidebar-scrim" id="sidebarScrim"></div>
@@ -140,6 +148,11 @@
         <label>Expected move-in<input name="moveIn" placeholder="DD MMM YYYY"></label>
         <div class="form-actions"><button type="button" class="button button-secondary" id="cancelLead">Cancel</button><button class="button button-primary" type="submit">Save enquiry <span data-lucide="arrow-right"></span></button></div>
       </form>
+    </dialog>
+    <dialog class="modal lead-details-dialog" id="leadDetailsDialog" aria-labelledby="leadDetailsTitle">
+      <form method="dialog" class="modal-close-form"><button class="modal-close" aria-label="Close lead details"><span data-lucide="close"></span></button></form>
+      <p class="eyebrow">BOOKING DETAILS</p><h2 id="leadDetailsTitle">Enquiry details</h2>
+      <div id="leadDetailsContent"></div>
     </dialog>
     <dialog class="modal" id="serviceRequestModal">
       <form method="dialog" class="modal-close-form"><button class="modal-close" aria-label="Close dialog"><span data-lucide="close"></span></button></form>
@@ -164,6 +177,7 @@
         <label>City<input name="city" required maxlength="80" placeholder="City"></label>
         <label>Total beds<input name="capacity" type="number" min="1" max="10000" required placeholder="Number of beds"></label>
         <label>Short description<textarea name="description" maxlength="1000" placeholder="Describe this property"></textarea></label>
+        <label>Property image<input name="image" type="file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"></label>
         <div class="form-actions"><button type="button" class="button button-secondary" id="cancelProperty">Cancel</button><button class="button button-primary" type="submit">Create private PG <span data-lucide="arrow-right"></span></button></div>
       </form>
     </dialog>
@@ -179,6 +193,12 @@
       <p class="account-role" id="accountRole"></p>
       <button class="button button-secondary account-change-password" id="changePasswordButton" type="button">Change password</button>
       <button class="button button-secondary account-signout" id="signOutButton" type="button">Sign out</button>
+    </dialog>
+    <dialog class="modal notification-dialog" id="notificationDialog" aria-labelledby="notificationDialogTitle">
+      <form method="dialog" class="modal-close-form"><button class="modal-close" aria-label="Close notifications"><span data-lucide="close"></span></button></form>
+      <p class="eyebrow">YOUR DASHBOARD</p><h2 id="notificationDialogTitle">Notifications</h2>
+      <p class="modal-description">All recent updates for your account and assigned dashboard.</p>
+      <div id="notificationDialogList" class="notification-dialog-list"><div class="loading-state">Loading notifications…</div></div>
     </dialog>
     <dialog class="modal account-modal" id="changePasswordDialog">
       <form method="dialog" class="modal-close-form"><button class="modal-close" aria-label="Close dialog"><span data-lucide="close"></span></button></form>
@@ -262,7 +282,7 @@
       <div class="form-actions"><button type="button" class="button button-secondary" id="confirmDialogCancel">Cancel</button><button type="button" class="button button-danger" id="confirmDialogAccept">Confirm</button></div>
     </dialog>
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
-    <script src="/lucide-icons.js" defer></script>
-    <script src="/app.js" defer></script>
+    <script src="/lucide-icons.js?v=20261231-1140" defer></script>
+    <script src="/app.js?v=20261231-1140" defer></script>
   </body>
 </html>
