@@ -95,6 +95,11 @@ function cleanText(value, maxLength) {
   return typeof value === "string" ? value.trim().slice(0, maxLength) : "";
 }
 
+function mysqlUtcDateTime(value = new Date()) {
+  const date = value instanceof Date ? value : new Date(value);
+  return date.toISOString().slice(0, 23).replace("T", " ");
+}
+
 function getProperty(data, propertyId) {
   return data.properties.find(property => property.id === propertyId || property.slug === propertyId);
 }
@@ -1510,7 +1515,7 @@ async function handleApi(request, response, url) {
     let residentId = null;
     let staffPropertyIds = [];
     if (user.role === "resident") {
-      residentId = data.stays.find(stay => stay.status === "active")?.residentId || null;
+      residentId = data.stays.find(stay => stay.status === "active")?.resident.id || null;
       if (!residentId) return sendJson(response, 200, []);
     }
     if (user.role === "staff") {
@@ -1519,8 +1524,12 @@ async function handleApi(request, response, url) {
       staffPropertyIds = member.propertyIds;
     }
     if (user.role === "admin") return sendJson(response, 403, { error: "Platform admins cannot manage visitor requests." });
+    const organizationId = user.role === "resident"
+      ? getProperty(data, data.stay?.propertyId)?.organizationId
+      : user.organizationId;
+    if (!organizationId) return sendJson(response, 400, { error: "The active stay property organization could not be resolved." });
     const visitors = await database.listVisitors({
-      organizationId: user.organizationId,
+      organizationId,
       propertyId,
       status,
       search,
@@ -1537,7 +1546,7 @@ async function handleApi(request, response, url) {
     const stayId = cleanText(body.stayId, 100);
     const stay = data.stays.find(item => item.id === stayId && item.status === "active");
     if (!stay) return sendJson(response, 404, { error: "The resident stay was not found or is no longer active." });
-    if (user.role === "resident" && stay.residentId !== data.stays.find(item => item.status === "active")?.residentId) {
+    if (user.role === "resident" && stay.resident.id !== data.stays.find(item => item.status === "active")?.resident.id) {
       return sendJson(response, 403, { error: "You can only register visitors for your own active stay." });
     }
     if (user.role === "staff") {
@@ -1555,11 +1564,13 @@ async function handleApi(request, response, url) {
     const policy = await database.getVisitorPolicy(stay.propertyId);
     if (expectedTime < policy.visitingStart || expectedTime > policy.visitingEnd) return sendJson(response, 400, { error: `Visiting hours for this property are ${policy.visitingStart}–${policy.visitingEnd}.` });
     if (policy.requirePhotoId && (!cleanText(body.photoIdType, 60) || !cleanText(body.photoIdNumber, 100))) return sendJson(response, 400, { error: "Photo ID type and number are required by this property." });
+    const organizationId = getProperty(data, stay.propertyId)?.organizationId || user.organizationId;
+    if (!organizationId) return sendJson(response, 400, { error: "The active stay property organization could not be resolved." });
     const id = await database.createVisitor({
-      organizationId: user.organizationId,
+      organizationId,
       propertyId: stay.propertyId,
       stayId,
-      residentId: stay.residentId,
+      residentId: stay.resident.id,
       room: stay.room,
       visitorName,
       phone,
@@ -1584,29 +1595,46 @@ async function handleApi(request, response, url) {
     if (!["approved","rejected"].includes(decision)) return sendJson(response, 400, { error: "Choose approved or rejected." });
     const reason = cleanText(body.reason, 500);
     if (decision === "rejected" && !reason) return sendJson(response, 400, { error: "A rejection reason is required." });
+    const staffPropertyIds = user.role === "staff"
+      ? data.staff.find(item => item.id === user.staffId && item.active)?.propertyIds || []
+      : [];
+    const accessibleVisitors = await database.listVisitors({
+      organizationId:user.organizationId,
+      staffPropertyIds:user.role==="staff"?staffPropertyIds:[]
+    });
+    if (!accessibleVisitors.some(item => item.id === visitorDecisionMatch[1])) {
+      return sendJson(response,403,{error:"Visitor request not found or outside your assigned property access."});
+    }
     const token = decision === "approved" ? randomBytes(24).toString("base64url") : null;
     const tokenHash = token ? hashVisitorToken(token) : null;
-    const issuedAt = decision === "approved" ? new Date().toISOString() : null;
+    const issuedAt = decision === "approved" ? mysqlUtcDateTime() : null;
     await database.decideVisitor({ id:visitorDecisionMatch[1], organizationId:user.organizationId, decision, actorUserId:user.id, actorRole:user.role, reason, tokenHash, passIssuedAt:issuedAt });
-    const visitor = await database.verifyVisitorPass(tokenHash);
-    const qrDataUrl = decision === "approved" ? await QRCode.toDataURL(JSON.stringify({ token, visitorId:visitor.id, propertyId:visitor.propertyId, visitDate:visitor.visitDate, expectedTime:visitor.expectedTime })) : null;
+    let visitor = null, qrDataUrl = null;
+    if (decision === "approved") {
+      visitor = await database.verifyVisitorPass(tokenHash);
+      qrDataUrl = await QRCode.toDataURL(JSON.stringify({ token, visitorId:visitor.id, propertyId:visitor.propertyId, visitDate:visitor.visitDate, expectedTime:visitor.expectedTime }));
+    }
     return sendJson(response, 200, { decision, passToken:token, qrDataUrl });
   }
 
   const visitorPassMatch = pathname.match(/^\/api\/visitors\/([a-z0-9-]+)\/pass$/i);
   if (method === "GET" && visitorPassMatch) {
     if (!["owner","resident"].includes(user.role)) return sendJson(response, 403, { error: "Approved visitor passes are available to owners and the linked resident." });
-    const visitors = await database.listVisitors({ organizationId:user.organizationId });
+    const organizationId = user.role === "resident"
+      ? getProperty(data, data.stay?.propertyId)?.organizationId
+      : user.organizationId;
+    if (!organizationId) return sendJson(response,400,{error:"The active stay property organization could not be resolved."});
+    const visitors = await database.listVisitors({ organizationId });
     const visitor = visitors.find(item => item.id === visitorPassMatch[1]);
     if (!visitor) return sendJson(response, 404, { error: "Visitor request not found." });
     if (user.role === "resident") {
-      const residentId = data.stays.find(stay => stay.status === "active")?.residentId;
+      const residentId = data.stays.find(stay => stay.status === "active")?.resident.id;
       if (visitor.residentId !== residentId) return sendJson(response, 403, { error: "This pass belongs to another resident." });
     }
     if (visitor.status !== "approved") return sendJson(response, 409, { error: "A QR pass is available only for approved requests." });
     const token = randomBytes(24).toString("base64url");
-    const issuedAt = new Date().toISOString();
-    await database.issueVisitorPass({ id:visitor.id, organizationId:user.organizationId, tokenHash:hashVisitorToken(token), passIssuedAt:issuedAt });
+    const issuedAt = mysqlUtcDateTime();
+    await database.issueVisitorPass({ id:visitor.id, organizationId, tokenHash:hashVisitorToken(token), passIssuedAt:issuedAt });
     const qrDataUrl = await QRCode.toDataURL(JSON.stringify({ token, visitorId:visitor.id, propertyId:visitor.propertyId, visitDate:visitor.visitDate, expectedTime:visitor.expectedTime }));
     return sendJson(response, 200, { passToken:token, qrDataUrl, visitor });
   }
@@ -1615,7 +1643,7 @@ async function handleApi(request, response, url) {
     if (user.role !== "staff") return sendJson(response, 403, { error: "Only staff can verify visitor passes." });
     const body = await readBody(request);
     let payload;
-    try { payload = JSON.parse(cleanText(body.payload, 2000)); } catch { payload = { token:cleanText(body.token, 100) }; }
+    try { payload = JSON.parse(cleanText(body.payload, 2000)); } catch { payload = { token:cleanText(body.payload || body.token, 100) }; }
     const token = cleanText(payload.token || body.token, 100);
     if (!token) return sendJson(response, 400, { error: "A QR pass token is required." });
     const visitor = await database.verifyVisitorPass(hashVisitorToken(token));
@@ -1623,10 +1651,6 @@ async function handleApi(request, response, url) {
     if (visitor.status === "rejected") return sendJson(response, 409, { error: "This visitor request was rejected." });
     if (visitor.status === "checked_out") return sendJson(response, 409, { error: "This pass has already been used and checked out." });
     if (!["approved","checked_in"].includes(visitor.status)) return sendJson(response, 409, { error: "This pass is not approved." });
-    if (visitor.status === "approved") {
-      const validity = visitorPassValidity(visitor);
-      if (!validity.valid) return sendJson(response, 409, { error: validity.reason });
-    }
     const member = data.staff.find(item => item.id === user.staffId && item.active);
     if (!member?.propertyIds.includes(visitor.propertyId)) return sendJson(response, 403, { error: "This pass belongs to a property outside your access." });
     return sendJson(response, 200, visitor);
@@ -1637,7 +1661,7 @@ async function handleApi(request, response, url) {
     if (user.role !== "staff") return sendJson(response, 403, { error: "Only staff can record visitor entry and exit." });
     const body = await readBody(request);
     let payload;
-    try { payload = JSON.parse(cleanText(body.payload, 2000)); } catch { payload = { token:cleanText(body.token, 100) }; }
+    try { payload = JSON.parse(cleanText(body.payload, 2000)); } catch { payload = { token:cleanText(body.payload || body.token, 100) }; }
     const token = cleanText(payload.token || body.token, 100);
     if (!token) return sendJson(response, 400, { error: "A QR pass token is required." });
     const visitor = await database.verifyVisitorPass(hashVisitorToken(token));
@@ -1645,7 +1669,13 @@ async function handleApi(request, response, url) {
     if (visitor.id !== visitorEntryMatch[1]) return sendJson(response, 409, { error: "The scanned pass does not match this visitor request." });
     if (visitorEntryMatch[2] === "check-in") {
       const validity = visitorPassValidity(visitor);
-      if (!validity.valid) return sendJson(response, 409, { error: "This pass is expired or not yet valid." });
+      if (!validity.valid) {
+        return sendJson(response, 409, {
+          error: validity.reason === "This pass is not yet valid."
+            ? "Check-in opens 30 minutes before the expected visit time."
+            : validity.reason
+        });
+      }
     }
     const member = data.staff.find(item => item.id === user.staffId && item.active);
     if (!member?.propertyIds.includes(visitor.propertyId)) return sendJson(response, 403, { error: "This visitor belongs to a property outside your access." });
